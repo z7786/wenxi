@@ -448,4 +448,11 @@ https://github.com/example/files
       expect(safeRelativePath('../a/../../b').contains('..'), isFalse);
     },
   );
+  test('Truncated file names do not end in a dot or space', () {
+    for (final sep in [' ', '.']) {
+      final name = safeFileName('${'a' * 159}$sep${'b' * 40}');
+      expect(name, 'a' * 159);
+      expect(safeFileName(name), name);
+    }
+  });
 }

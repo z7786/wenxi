@@ -23,7 +23,9 @@ String safeFileName(String raw) {
   }
   if (name.length > 180) {
     final ext = p.extension(name);
-    name = '${name.substring(0, 160)}${ext.length < 20 ? ext : ''}';
+    return safeFileName(
+      '${name.substring(0, 160)}${ext.length < 20 ? ext : ''}',
+    );
   }
   return name;
 }
