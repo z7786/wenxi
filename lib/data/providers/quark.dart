@@ -1,6 +1,7 @@
 import '../../core/json.dart';
 import '../../diagnostics/app_log.dart';
 import '../../domain/quark_share_transfer.dart';
+import '../../domain/auth.dart';
 import '../../platform/quark_transfer_device.dart';
 import '../http.dart';
 import '../state_store.dart';
@@ -88,10 +89,44 @@ class QuarkConnector extends CookieCloudConnector {
     String name,
     String cookie, {
     bool forPlayback = false,
-  }) => forPlayback
-      ? QuarkPlaybackSource(
-          http,
-          headers: () => headers(cookie),
-        ).resolve(fid, name)
-      : super.resolveFile(fid, name, cookie);
+  }) async {
+    final source = QuarkPlaybackSource(
+      http,
+      headers: () => headers(cookie),
+      forDownload: !forPlayback,
+    );
+    if (forPlayback) return source.resolve(fid, name);
+    try {
+      final item = await source.resolveDownload(fid, name);
+      checkAccountContext();
+      return item;
+    } on AccountLoginRequired {
+      rethrow;
+    } on AppException catch (error) {
+      // Cancellation, logout and account changes must stop here, even when
+      // the old account's network response also failed.
+      checkAccountContext();
+      if (error is HttpRequestFailure && error.kind == 'cancel') rethrow;
+      if (error is! QuarkFastTransferUnavailable &&
+          error is! HttpRequestFailure) {
+        rethrow;
+      }
+      DiagnosticLog.event(
+        'Quark.download_fallback',
+        fields: {
+          'from': 'fast_transfer',
+          'to': 'ordinary',
+          'reason': error is HttpRequestFailure ? 'network' : 'unavailable',
+        },
+      );
+      return super.resolveFile(fid, name, cookie);
+    }
+  }
+
+  @override
+  Map<String, String> resolvedDownloadHeaders(Json item, String cookie) => {
+    ...super.resolvedDownloadHeaders(item, cookie),
+    if (item.boolean('_asterlinkFastDownload'))
+      'User-Agent': QuarkPlaybackSource.downloadUa,
+  };
 }

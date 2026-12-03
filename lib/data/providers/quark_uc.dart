@@ -409,7 +409,7 @@ class QuarkUcConnector extends CloudConnector {
             expectedSize: item.integer('size', file.size),
             checksumType: checksum.isEmpty ? file.hashType : 'md5',
             checksumValue: checksum.isEmpty ? file.hashValue : checksum,
-            headers: headers(cookie),
+            headers: resolvedDownloadHeaders(item, cookie),
             cleanup: cleanup,
           );
         },
@@ -444,6 +444,9 @@ class QuarkUcConnector extends CloudConnector {
     cookie,
     {'sys': 'win32', 've': quark ? '3.23.2' : '1.6.1'},
   );
+
+  Map<String, String> resolvedDownloadHeaders(Json item, String cookie) =>
+      headers(cookie);
 
   Future<String> _folder(String parent, String name, String cookie) async {
     final data = await post('file', {

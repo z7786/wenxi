@@ -11,6 +11,7 @@ import '../../download/download_request.dart';
 import '../http.dart';
 import '../state_store.dart';
 import 'quark_uc.dart';
+import 'quark_playback.dart';
 
 class UcOriginalContentMismatch extends AppException {
   const UcOriginalContentMismatch() : super('UC 返回的内容与所选文件不一致，可能受到外部播放或会员限制');
@@ -751,7 +752,7 @@ class CookieCloudConnector extends QuarkUcConnector {
       expectedSize: expectedSize,
       checksumType: spec.checksumType,
       checksumValue: spec.checksumValue,
-      headers: headers(''),
+      headers: {...spec.headers, 'Cookie': headers('')['Cookie']!},
       cleanup: spec.cleanup,
     );
   });
@@ -1093,7 +1094,13 @@ class _CookieCloudHttp extends JsonHttp {
         headers: {
           ...headers,
           'Cookie': sentCookie,
-          'User-Agent': cloud ? apiUserAgent : webUserAgent,
+          'User-Agent': cloud
+              ? platform == CloudPlatform.quark &&
+                        headers['User-Agent'] ==
+                            QuarkPlaybackSource.downloadApiUa
+                    ? QuarkPlaybackSource.downloadApiUa
+                    : apiUserAgent
+              : webUserAgent,
         },
         followRedirects: followRedirects,
         contentType: contentType,

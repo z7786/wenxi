@@ -9,6 +9,7 @@ import 'package:asterlink/data/cloud_repository.dart';
 import 'package:asterlink/data/http.dart';
 import 'package:asterlink/data/playback_store.dart';
 import 'package:asterlink/data/providers/quark.dart';
+import 'package:asterlink/data/providers/quark_playback.dart';
 import 'package:asterlink/data/state_store.dart';
 import 'package:asterlink/diagnostics/app_log.dart';
 import 'package:asterlink/domain/auth.dart';
@@ -181,6 +182,14 @@ class _Fixture {
             'save_as_top_fids': [tasks[r.uri.queryParameters['task_id']]],
           },
         });
+      case '/1/clouddrive/chat/conv/list':
+        return _ok({
+          'conversations': [
+            {'conversation_id': _conversation, 'conv_type': 3},
+          ],
+        });
+      case '/1/clouddrive/chat/conv/msg/list':
+        return _ok({'msgs': []});
       case '/1/clouddrive/chat/conv/msg/batch_send':
         final fid = r.json['conversations'][0]['file_list'][0]['fid'] as String;
         final id = '${2000000000000000 + ++messages}';
@@ -209,7 +218,9 @@ class _Fixture {
             'fid': fid,
             'size': fileSize,
             'download_url':
-                'https://media.example/$fid?sig=private-url&key=1&key=2',
+                r.headers['User-Agent'] == QuarkPlaybackSource.downloadApiUa
+                ? 'https://dl-c-zb-u.drive.quark.cn/$fid?sig=private-url'
+                : 'https://media.example/$fid?sig=private-url&key=1&key=2',
           },
         ]);
       case '/1/clouddrive/file/delete':
@@ -914,36 +925,257 @@ void main() {
     );
   }
 
-  test('Quark and UC original downloads keep their request bodies', () async {
-    // UC verifies the original file with a one-byte CDN probe.
-    f.intercept = (r) => r.uri.host == 'media.example'
-        ? HttpResult(206, 'x', {
-            'content-range': ['bytes 0-0/${_file.size}'],
-            'content-length': ['1'],
-            'content-type': ['video/mp4'],
-          })
+  test(
+    'Quark downloads prefer fast transfer while UC stays ordinary',
+    () async {
+      // UC verifies the original file with a one-byte CDN probe.
+      f.intercept = (r) => r.uri.host == 'media.example'
+          ? HttpResult(206, 'x', {
+              'content-range': ['bytes 0-0/${_file.size}'],
+              'content-length': ['1'],
+              'content-type': ['video/mp4'],
+            })
+          : null;
+      await f.repository.prepare(_personal, _file);
+      await f.repository.prepare(
+        const BrowseSession(
+          platform: CloudPlatform.uc,
+          mode: BrowseMode.personal,
+          title: '',
+          rootId: '0',
+        ),
+        _file,
+      );
+      expect(f.calls('/batch_send'), hasLength(1));
+      expect(f.calls('/acquire_dl_token'), hasLength(1));
+      expect(f.calls('/file/download').map((r) => r.json), [
+        {
+          'fids': [_file.id],
+          'token': 'private-dl-token-2000000000000001',
+        },
+        {
+          'fids': [_file.id],
+        },
+      ]);
+    },
+  );
+
+  test(
+    'Download reuses a matching self message and keeps refreshed cookies',
+    () async {
+      f.intercept = (r) {
+        if (r.uri.path.endsWith('/msg/list')) {
+          return _ok({
+            'msgs': [
+              {..._msg(), 'conversation_type': 3},
+            ],
+          }, cookie: 'private-fresh');
+        }
+        return null;
+      };
+      final spec = await f.repository.prepare(_personal, _file);
+      expect(f.calls('/batch_send'), isEmpty);
+      expect(
+        f.calls('/acquire_dl_token').single.headers['Cookie'],
+        contains('private-fresh'),
+      );
+      expect(
+        f.calls('/file/download').single.headers['User-Agent'],
+        QuarkPlaybackSource.downloadApiUa,
+      );
+      expect(spec.headers['User-Agent'], QuarkPlaybackSource.downloadUa);
+      expect(spec.headers['Cookie'], contains('private-fresh'));
+      expect(spec.expectedSize, _file.size);
+    },
+  );
+
+  for (final stage in [
+    '/conv/list',
+    '/msg/list',
+    '/batch_send',
+    '/acquire_dl_token',
+    '/file/download',
+  ]) {
+    test('Unavailable fast download at $stage falls back once', () async {
+      f.intercept = (r) {
+        if (r.uri.path.endsWith(stage) &&
+            (stage != '/file/download' || r.json.containsKey('token'))) {
+          return jsonResponse({'code': 500, 'status': 500}, 500);
+        }
+        return null;
+      };
+      final spec = await f.repository.prepare(_personal, _file);
+      expect(spec.url, contains('media.example'));
+      expect(spec.headers['User-Agent'], QuarkConnector.cloudUa);
+      expect(
+        f.calls('/file/download').where((r) => !r.json.containsKey('token')),
+        hasLength(1),
+      );
+    });
+    for (final action in ['cancel', 'switch', 'logout']) {
+      test(
+        'Download $action during $stage does not fall back or return an old link',
+        () async {
+          final gate = Completer<void>(), scope = RequestScope();
+          f.intercept = (r) async {
+            if (r.uri.path.endsWith(stage)) await gate.future;
+            return null;
+          };
+          final pending = scope.run(
+            () => f.repository.prepare(_personal, _file),
+          );
+          final assertion = expectLater(pending, throwsA(isA<AppException>()));
+          await until(() => f.calls(stage).isNotEmpty);
+          final sent = f.http.calls.length;
+          if (action == 'cancel') scope.cancel();
+          if (action == 'switch') {
+            await f.vault.putCredential(
+              CloudPlatform.quark,
+              Credential('replacement', {
+                'primary': '__pus=replacement; __puus=replacement',
+              }, updatedAt: 43),
+            );
+          }
+          if (action == 'logout') {
+            await f.vault.removeCredential(CloudPlatform.quark);
+          }
+          gate.complete();
+          await assertion;
+          expect(f.http.calls, hasLength(sent));
+        },
+      );
+    }
+  }
+
+  test('Fast download login expiration does not fall back', () async {
+    f.intercept = (r) => r.uri.path.endsWith('/conv/list')
+        ? jsonResponse({'code': 31001, 'status': 401}, 401)
         : null;
-    await f.repository.prepare(_personal, _file);
-    await f.repository.prepare(
-      const BrowseSession(
-        platform: CloudPlatform.uc,
-        mode: BrowseMode.personal,
-        title: '',
-        rootId: '0',
-      ),
-      _file,
+    await expectLater(
+      f.repository.prepare(_personal, _file),
+      throwsA(isA<AccountLoginRequired>()),
     );
-    expect(f.calls('/batch_send'), isEmpty);
-    expect(f.calls('/acquire_dl_token'), isEmpty);
-    expect(f.calls('/file/download').map((r) => r.json), [
-      {
-        'fids': [_file.id],
-      },
-      {
-        'fids': [_file.id],
-      },
-    ]);
+    expect(f.calls('/file/download'), isEmpty);
   });
+
+  test(
+    'Network failure sending a self message falls back without resending',
+    () async {
+      f.intercept = (r) {
+        if (r.uri.path.endsWith('/batch_send')) {
+          throw const HttpRequestFailure(
+            'timeout',
+            kind: 'receiveTimeout',
+            retryable: true,
+          );
+        }
+        return null;
+      };
+      await f.repository.prepare(_personal, _file);
+      expect(f.calls('/batch_send'), hasLength(1));
+      expect(
+        f.calls('/file/download').single.json.containsKey('token'),
+        isFalse,
+      );
+    },
+  );
+
+  test('Cancelled HTTP request never triggers ordinary fallback', () async {
+    f.intercept = (r) {
+      if (r.uri.path.endsWith('/conv/list')) {
+        throw const HttpRequestFailure('cancelled', kind: 'cancel');
+      }
+      return null;
+    };
+    await expectLater(
+      f.repository.prepare(_personal, _file),
+      throwsA(isA<HttpRequestFailure>()),
+    );
+    expect(f.calls('/file/download'), isEmpty);
+  });
+
+  test(
+    'Share download uses the transferred file ID and retains cleanup',
+    () async {
+      final spec = await f.repository.prepare(_share, _file);
+      final fid = f
+          .calls('/batch_send')
+          .single
+          .json['conversations'][0]['file_list'][0]['fid'];
+      expect(fid, startsWith('saved-video-1'));
+      expect(f.calls('/file/download').single.json['fids'], [fid]);
+      expect(spec.cleanup, isNotNull);
+      expect(spec.headers['User-Agent'], QuarkPlaybackSource.downloadUa);
+    },
+  );
+
+  for (final kind in ['url', 'file', 'size']) {
+    test('Invalid fast $kind cannot become a download source', () async {
+      f.intercept = (r) =>
+          r.uri.path.endsWith('/file/download') && r.json.containsKey('token')
+          ? _ok([
+              {
+                'fid': kind == 'file' ? 'foreign' : _file.id,
+                'size': kind == 'size' ? -1 : _file.size,
+                'download_url': kind == 'url'
+                    ? 'https://untrusted.example/file'
+                    : 'https://dl-c-zb-u.drive.quark.cn/file',
+              },
+            ])
+          : null;
+      final spec = await f.repository.prepare(_personal, _file);
+      expect(spec.url, contains('media.example'));
+      expect(f.calls('/file/download'), hasLength(2));
+    });
+  }
+
+  test(
+    'Download ignores other conversations and foreign file messages',
+    () async {
+      f.intercept = (r) => r.uri.path.endsWith('/msg/list')
+          ? _ok({
+              'msgs': [
+                {..._msg(), 'conversation_type': 1},
+                {
+                  ..._msg(),
+                  'conversation_type': 3,
+                  'conversation_id': 'foreign',
+                },
+                {..._msg(fid: 'foreign'), 'conversation_type': 3},
+              ],
+            })
+          : null;
+      await f.repository.prepare(_personal, _file);
+      expect(f.calls('/batch_send'), hasLength(1));
+      expect(
+        f
+            .calls('/batch_send')
+            .single
+            .json['conversations'][0]['conversation_id'],
+        _conversation,
+      );
+    },
+  );
+
+  test(
+    'Ambiguous self conversations fall back without sending a message',
+    () async {
+      f.intercept = (r) => r.uri.path.endsWith('/conv/list')
+          ? _ok({
+              'conversations': [
+                {'conversation_id': 'self-one', 'conv_type': 3},
+                {'conversation_id': 'self-two', 'conv_type': 3},
+              ],
+            })
+          : null;
+      await f.repository.prepare(_personal, _file);
+      expect(f.calls('/batch_send'), isEmpty);
+      expect(
+        f.calls('/file/download').single.json.containsKey('token'),
+        isFalse,
+      );
+    },
+  );
 
   for (final mode in BrowseMode.values) {
     test(

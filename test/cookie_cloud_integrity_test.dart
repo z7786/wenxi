@@ -287,7 +287,11 @@ void main() {
             ),
             throwsA(isA<AppException>()),
           );
-          expect(http.calls, hasLength(1));
+          expect(
+            http.calls.where((r) => r.uri.path.endsWith('/download')),
+            hasLength(1),
+          );
+          expect(http.calls.where((r) => r.method == 'GET'), isEmpty);
         }
       },
     );
@@ -315,7 +319,10 @@ void main() {
       expect(spec.expectedSize, 4);
       expect(spec.checksumType, isNull);
       expect(spec.checksumValue, isNull);
-      expect(http.calls, hasLength(1));
+      expect(
+        http.calls.where((r) => r.uri.path.endsWith('/download')),
+        hasLength(1),
+      );
     },
   );
 
