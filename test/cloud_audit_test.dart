@@ -271,11 +271,15 @@ void main() {
         final vault = Vault(StateStore.memory()),
             old = _credential(CloudPlatform.quark);
         await vault.putCredential(CloudPlatform.quark, old);
-        final http = FakeHttp(
-          (r) => r.uri.path.endsWith('/config')
-              ? _cookieResult({}, 'refreshed')
-              : _downloadResult('final'),
-        );
+        final http = FakeHttp((r) {
+          if (r.uri.path.endsWith('/config')) {
+            return _cookieResult({}, 'refreshed');
+          }
+          if (r.uri.path.endsWith('/chat/conv/list')) {
+            return _cookieResult({'conversations': []});
+          }
+          return _downloadResult('final');
+        });
         final connector = QuarkConnector(
           http,
           store: vault,
@@ -311,6 +315,8 @@ void main() {
         var polls = 0;
         final http = FakeHttp((r) {
           switch (r.uri.path) {
+            case '/1/clouddrive/chat/conv/list':
+              return _cookieResult({'conversations': []});
             case '/1/clouddrive/file/sort':
               expect(r.uri.queryParameters['fetch_all_file'], '1');
               expect(r.uri.queryParameters['_fetch_sub_dirs'], '0');

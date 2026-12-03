@@ -104,6 +104,8 @@ class _Fixture {
       });
     }
     switch (r.uri.path) {
+      case '/1/clouddrive/chat/conv/list':
+        return _ok({'conversations': []});
       case '/1/clouddrive/config':
         return _ok({});
       case '/1/clouddrive/share/sharepage/token':
