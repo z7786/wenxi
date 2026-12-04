@@ -350,9 +350,11 @@ class ResourceSearchOpenResult {
     this.message = '',
     this.transferScope = '',
     this.sourceFileId = '',
+    this.policyReason = '',
   });
   final ResourceSearchHit hit;
   final String mode, reason, message, transferScope, sourceFileId;
+  final String policyReason;
   bool get transferred => mode == 'temp_share' || mode == 'pool_share';
 
   factory ResourceSearchOpenResult.fromJson(
@@ -369,6 +371,7 @@ class ResourceSearchOpenResult {
         hit: source,
         mode: mode,
         reason: data.str('reason'),
+        policyReason: data.str('policy_reason'),
         message: data.str('message').ifEmpty('暂时未能生成新的分享链接'),
       );
     }

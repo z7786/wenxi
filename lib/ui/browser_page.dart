@@ -9,6 +9,7 @@ import '../core/json.dart';
 import '../core/natural_name.dart';
 import '../core/operation_progress.dart';
 import '../data/http.dart';
+import '../data/resource_file_actions.dart';
 import '../data/resource_pool_preview.dart';
 import '../data/cloud_search.dart';
 import '../data/cloud_search_history.dart';
@@ -68,12 +69,14 @@ class BrowserPage extends StatefulWidget {
     this.searchPage = false,
     this.popAtInitialDirectory = false,
     this.onDestinationPicked,
+    this.allowDestinationAccountSwitch = false,
     this.poolPreview,
   });
   final AppServices services;
   final ResourcePoolPreview? poolPreview;
   final BrowseSession session;
   final bool picking;
+  final bool allowDestinationAccountSwitch;
   final Set<String> excludedFolders;
   final List<CloudFile>? initialItems;
   final String? initialCursor;
@@ -1048,11 +1051,17 @@ class _BrowserPageState extends State<BrowserPage> {
           await RequestScope.wait(Duration.zero);
           _checkAccount();
         }
-        specs.add(
-          widget.services.cloud
-              .planDownload(session, item.$1)
-              .copyWith(relativePath: item.$2),
-        );
+        final pool = widget.poolPreview;
+        final spec =
+            pool != null && pool.appliesToFileActions && item.$2.isEmpty
+            ? ResourceFileActions.planDownload(
+                pool,
+                session,
+                item.$1,
+                parentId: _trailFor(item.$1).last.$1,
+              )
+            : widget.services.cloud.planDownload(session, item.$1);
+        specs.add(spec.copyWith(relativePath: item.$2));
       }
       final ids = await widget.services.downloads.enqueueAll(
         specs,
@@ -1106,7 +1115,12 @@ class _BrowserPageState extends State<BrowserPage> {
             )
           : session.mode == BrowseMode.personal
           ? cloud.reopenSpace(session)
-          : cloud.personal(session.platform, accountId: session.accountId));
+          : cloud.personal(
+              session.platform,
+              accountId: widget.services.vault.activeAccountId(
+                session.platform,
+              ),
+            ));
       var trail = restoreSaveLocation
           ? widget.services.saveLocations.read(personal)
           : null;
@@ -1145,6 +1159,7 @@ class _BrowserPageState extends State<BrowserPage> {
           widget.services,
           location.session,
           picking: true,
+          allowDestinationAccountSwitch: restoreSaveLocation,
           initialTrail: location.trail,
           initialItems: location.page?.files,
           initialCursor: location.page?.nextCursor,
@@ -1446,10 +1461,36 @@ class _BrowserPageState extends State<BrowserPage> {
       }
     }
     final destination = action == 'save' ? _pickedDestination : null;
+    final savedFiles = <String>{};
     final result = await busy<Object>(
       context,
       () => widget.services.cloud.withSession(session, () async {
         _checkAccount();
+        if (action == 'save') {
+          await OperationProgress.step(OperationStage.transfer, () async {
+            final pool = widget.poolPreview;
+            if (pool == null || !pool.appliesToFileActions) {
+              await widget.services.cloud.saveShare(
+                session,
+                files,
+                target!,
+                destination: destination?.$1,
+              );
+            } else {
+              await ResourceFileActions.save(
+                pool,
+                session,
+                files,
+                target!,
+                destination: destination?.$1,
+                parentId: (file) => _trailFor(file).last.$1,
+                onSaved: (completed) =>
+                    savedFiles.addAll(completed.map((file) => file.id)),
+              );
+            }
+          });
+          return true;
+        }
         final c = widget.services.cloud.credential(session.platform);
         switch (action) {
           case 'rename':
@@ -1463,11 +1504,6 @@ class _BrowserPageState extends State<BrowserPage> {
             await connector.move(session, files, target!, c);
           case 'delete':
             await connector.delete(session, files, c);
-          case 'save':
-            await OperationProgress.step(
-              OperationStage.transfer,
-              () => widget.services.cloud.saveShare(session, files, target!),
-            );
           case 'share':
             return connector.createShare(
               session,
@@ -1480,6 +1516,19 @@ class _BrowserPageState extends State<BrowserPage> {
       }),
     );
     if (!mounted) return;
+    if (action == 'save' && result != true && savedFiles.isNotEmpty) {
+      setState(() {
+        selected
+          ..clear()
+          ..addAll(
+            files
+                .where((file) => !savedFiles.contains(file.id))
+                .map((file) => file.id),
+          );
+        _selectionMode = selected.isNotEmpty;
+      });
+      message(context, '已转存 ${savedFiles.length} 项，其余项目已保留选中；重试前请检查目标目录');
+    }
     if (result is ShareCreation) {
       await showDialog<void>(
         context: context,
@@ -1967,6 +2016,7 @@ class _BrowserPageState extends State<BrowserPage> {
         fields: {'platform': activeSession.platform.key},
       );
       final (List<XFile>, List<UploadFolder>)? selection;
+      List<String> documents = const [];
       if (folder) {
         final location = await widget.services.uploads.sources.pickFolder();
         if (location == null || !mounted) return;
@@ -1985,9 +2035,9 @@ class _BrowserPageState extends State<BrowserPage> {
           label: '正在读取所选文件和文件夹…',
         );
       } else {
-        selection = await busy(context, () async {
+        final picked = await busy(context, () async {
           try {
-            return (await openFiles(), <UploadFolder>[]);
+            return await widget.services.uploads.sources.pickFiles();
           } catch (error, stack) {
             DiagnosticLog.error(
               'upload.pick.failed',
@@ -1995,18 +2045,22 @@ class _BrowserPageState extends State<BrowserPage> {
               stack,
               fields: {'platform': activeSession.platform.key},
             );
+            if (error is AppException) rethrow;
             throw const AppException('无法读取所选文件，请重新选择，并检查文件权限和可用空间');
           }
         }, label: '正在读取所选文件…');
+        if (picked == null) return;
+        documents = picked.documents;
+        selection = (picked.files, []);
       }
       if (!mounted || selection == null) return;
       final (files, folders) = selection;
-      if (files.isEmpty && folders.isEmpty) return;
+      if (files.isEmpty && folders.isEmpty && documents.isEmpty) return;
       DiagnosticLog.event(
         'upload.$source.ready',
         fields: {
           'platform': activeSession.platform.key,
-          'count': files.length + folders.length,
+          'count': files.length + folders.length + documents.length,
         },
       );
       if (!identical(session, activeSession) || accountRevision != revision) {
@@ -2019,6 +2073,7 @@ class _BrowserPageState extends State<BrowserPage> {
         folderName,
         files,
         folders: folders,
+        documents: documents,
       );
       if (mounted && ids.isNotEmpty) {
         message(
@@ -3674,7 +3729,8 @@ class _BrowserPageState extends State<BrowserPage> {
       return PageFrame(
         title: session.platform.label,
         actions: [
-          if (!widget.picking && session.platform.requiresAccount)
+          if ((!widget.picking || widget.allowDestinationAccountSwitch) &&
+              session.platform.requiresAccount)
             _accountMenu(),
         ],
         child: EmptyPanel(
@@ -3800,7 +3856,8 @@ class _BrowserPageState extends State<BrowserPage> {
                 ),
               ),
             ),
-          if (!widget.picking && session.platform.requiresAccount)
+          if ((!widget.picking || widget.allowDestinationAccountSwitch) &&
+              session.platform.requiresAccount)
             _accountMenu(),
           IconButton(
             tooltip: '刷新文件',

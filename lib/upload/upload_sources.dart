@@ -4,10 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import '../core/json.dart';
 import '../data/http.dart';
+import '../domain/uploads.dart';
 import '../platform/native_engine.dart';
 import 'upload_folder.dart';
 
-/// Reopens picker sources without making a full copy of the selected folder.
+/// Reopens mobile document sources without copying them into the cache.
 class UploadSources {
   UploadSources({bool? android, bool? ios, MethodChannel? channel})
     : android = android ?? Platform.isAndroid,
@@ -20,9 +21,50 @@ class UploadSources {
     try {
       return await channel.invokeMethod<T>(method, args);
     } on PlatformException catch (e) {
-      throw AppException(e.message ?? '无法读取所选文件夹，请重新选择并检查权限');
+      throw AppException(e.message ?? '无法读取上传来源，请重新选择并检查权限');
     }
   }
+
+  Future<({List<XFile> files, List<String> documents})> pickFiles() async {
+    if (!android) return (files: await openFiles(), documents: const <String>[]);
+    final uris = await _call<List<Object?>>('uploadPickFiles');
+    return (files: const <XFile>[], documents: uris?.cast<String>() ?? []);
+  }
+
+  bool isDocument(String location) =>
+      android && Uri.tryParse(location)?.scheme == 'content';
+
+  Future<UploadFile> describeDocument(String location) async {
+    require(isDocument(location), '请选择系统文件选择器中的文件');
+    final stat = asJson(
+      await _call<Object?>('uploadStat', {
+        'path': location,
+        'includeMime': true,
+      }),
+    );
+    return openDocument(
+      location,
+      name: stat.str('name'),
+      size: stat.integer('size', -1),
+      modifiedAt: stat.integer('modifiedAt'),
+      mimeType: stat.str('mimeType').ifEmpty('application/octet-stream'),
+    );
+  }
+
+  UploadFile openDocument(
+    String location, {
+    required String name,
+    required int size,
+    required int modifiedAt,
+    required String mimeType,
+  }) => UploadFile(
+    name: name,
+    size: size,
+    mimeType: mimeType,
+    modifiedAt: DateTime.fromMillisecondsSinceEpoch(modifiedAt),
+    validate: () => _validateNativeFile(location, size, modifiedAt),
+    read: (start, end) => _readNativeFile(location, start, end),
+  );
 
   Future<String?> pickFolder() => android || ios
       ? _call<String>('chooseUploadDirectory')
@@ -104,15 +146,7 @@ class UploadSources {
   Future<void> validate(UploadFolderFile file) async {
     RequestScope.checkpoint();
     if (android || ios) {
-      final stat = asJson(
-        await _call<Object?>('uploadStat', {'path': file.location}),
-      );
-      require(
-        stat.integer('size', -1) == file.size &&
-            (file.modifiedAt <= 0 ||
-                stat.integer('modifiedAt') == file.modifiedAt),
-        '本地文件已变化，请重新选择上传',
-      );
+      await _validateNativeFile(file.location, file.size, file.modifiedAt);
     } else {
       try {
         require(
@@ -130,6 +164,21 @@ class UploadSources {
         throw const AppException('本地文件已移走或不可读取，请重新选择上传');
       }
     }
+    RequestScope.checkpoint();
+  }
+
+  Future<void> _validateNativeFile(
+    String location,
+    int size,
+    int modifiedAt,
+  ) async {
+    RequestScope.checkpoint();
+    final stat = asJson(await _call<Object?>('uploadStat', {'path': location}));
+    require(
+      stat.integer('size', -1) == size &&
+          (modifiedAt <= 0 || stat.integer('modifiedAt') == modifiedAt),
+      '本地文件已变化，请重新选择上传',
+    );
     RequestScope.checkpoint();
   }
 
@@ -151,14 +200,22 @@ class UploadSources {
   Stream<List<int>> read(UploadFolderFile file, int start, int end) async* {
     require(start >= 0 && end >= start && end <= file.size, '文件读取范围无效');
     if (start == end) return;
-    if (!android && !ios) {
-      yield* File(file.location).openRead(start, end);
-      return;
-    }
+    yield* android || ios
+        ? _readNativeFile(file.location, start, end)
+        : File(file.location).openRead(start, end);
+  }
+
+  Stream<List<int>> _readNativeFile(
+    String location,
+    int start,
+    int end,
+  ) async* {
+    if (start == end) return;
+    RequestScope.checkpoint();
     String? handle;
     if (android) {
       handle = await _call<String>('uploadOpenRead', {
-        'path': file.location,
+        'path': location,
         'offset': start,
       });
       require(handle?.isNotEmpty == true, '无法读取所选文件');
@@ -169,7 +226,7 @@ class UploadSources {
         RequestScope.checkpoint();
         final bytes = await _call<Uint8List>('uploadRead', {
           if (android) 'id': handle,
-          if (ios) ...{'path': file.location, 'offset': offset},
+          if (ios) ...{'path': location, 'offset': offset},
           'length': (end - offset).clamp(1, 512 * 1024),
         });
         require(

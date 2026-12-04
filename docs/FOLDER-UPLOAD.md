@@ -30,6 +30,14 @@ document URIs in bounded chunks. Upload readers are separate from LAN readers,
 so stopping device sharing cannot interrupt cloud uploads. Unreadable or still
 loading document-provider directories fail selection instead of becoming empty.
 
+Android **上传文件** also uses read-only system document access
+(`ACTION_OPEN_DOCUMENT`). The queue stores the selected document URI and
+streams from that file on upload and retry, including files selected from
+Download. Android retains the read grant when the provider supports it.
+If access is lost or the source changes, select the file again. Existing
+upload tasks that reference older cached selections keep using their saved
+paths.
+
 iOS uses the existing document picker, security-scoped bookmarks, and
 `NSFileCoordinator` reads. App-container moves remap the folder and all local
 file references during storage recovery. Desktop platforms use the existing

@@ -10,6 +10,7 @@ import '../data/playback_store.dart';
 import '../domain/models.dart';
 import '../domain/playback.dart';
 import '../domain/playback_folder.dart';
+import '../domain/playback_source.dart';
 import 'media_backend.dart';
 import 'playlist_order.dart';
 import 'playback_sleep_timer.dart';
@@ -191,6 +192,14 @@ class PlaybackController extends ChangeNotifier {
   PlaybackSleepMode _sleepMode = PlaybackSleepMode.off;
   int _sleepRevision = 0;
   String? get folderKey => playbackFolder(current);
+  // Android MediaStore and opaque document URIs do not expose a directory.
+  // Keep their local brightness without inventing a shared folder identity
+  // for playlist order, subtitles or cloud account preferences.
+  String? get brightnessKey =>
+      folderKey ??
+      (current.source?.kind == PlaybackSourceKind.local
+          ? playbackKey(['local-brightness-v1'])
+          : null);
   bool get remembersFolder => history.remembersFolder(folderKey);
   int index, _generation = 0;
   bool loading = false, closed = false, boosting = false, _background = false;

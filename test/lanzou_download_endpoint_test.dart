@@ -38,6 +38,7 @@ void main() {
   for (final endpoint in [
     '/ajaxfiles.php?file=42',
     'https://apifile.woozooo.com/ajaxfiles.php?file=42',
+    'https://apifile2.woozooo.com/ajaxfiles.php?file=42',
     'https://apifile.lanzouw.com/ajaxfiles.php?file=42',
   ]) {
     test(
@@ -91,6 +92,9 @@ void main() {
   for (final endpoint in [
     'https://apifile.woozooo.com/ajaxfile.php?file=42',
     '//apifile.woozooo.com/ajaxfile.php?file=42',
+    'https://apifile2.woozooo.com/ajaxfile.php?file=42',
+    'http://apifile2.woozooo.com/ajaxfile.php?file=42',
+    '//apifile2.woozooo.com/ajaxfile.php?file=42',
     'https://apifile.lanzouw.com/ajaxfile.php?file=42',
     '//apifile.lanzouw.com/ajaxfile.php?file=42',
   ]) {
@@ -131,21 +135,28 @@ void main() {
     });
   }
 
-  test('Password form uses the same official cross-origin endpoint', () async {
-    final f = LanzouFixture();
-    f.page = lanzouTestPasswordPage.replaceAll(
-      '/ajaxfile.php?file=43',
-      'https://apifile.woozooo.com/ajaxfile.php?file=43',
+  for (final host in ['apifile.woozooo.com', 'apifile2.woozooo.com']) {
+    test(
+      'Password form uses the official cross-origin endpoint $host',
+      () async {
+        final f = LanzouFixture();
+        f.page = lanzouTestPasswordPage.replaceAll(
+          '/ajaxfile.php?file=43',
+          'https://$host/ajaxfile.php?file=43',
+        );
+        await f.open('a&b+');
+        final request = f.http.calls.last;
+        expect(request.uri.host, host);
+        expect(Uri.splitQueryString(request.body as String)['p'], 'a&b+');
+        expect(request.headers['Cookie'], isNull);
+      },
     );
-    await f.open('a&b+');
-    final request = f.http.calls.last;
-    expect(request.uri.host, 'apifile.woozooo.com');
-    expect(Uri.splitQueryString(request.body as String)['p'], 'a&b+');
-    expect(request.headers['Cookie'], isNull);
-  });
+  }
 
   for (final endpoint in [
     'https://apifile.woozooo.com.evil.test/ajaxfile.php?file=42',
+    'https://apifile2.woozooo.com.evil.test/ajaxfile.php?file=42',
+    'https://apifile3.woozooo.com/ajaxfile.php?file=42',
     'https://evil.test/ajaxfile.php?file=42',
     'https://user@apifile.woozooo.com/ajaxfile.php?file=42',
     'https://apifile.woozooo.com:8443/ajaxfile.php?file=42',

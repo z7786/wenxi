@@ -660,24 +660,41 @@ class CloudRepository {
   Future<void> saveShare(
     BrowseSession session,
     List<CloudFile> files,
-    String target,
-  ) => withSession(session, () async {
+    String target, {
+    BrowseSession? destination,
+  }) => withSession(destination ?? session, () async {
+    RequestScope.checkpoint();
+    ensureAvailable(session.platform);
+    if (destination != null) {
+      require(
+        destination.platform == session.platform &&
+            destination.mode == BrowseMode.personal &&
+            destination.accountId?.isNotEmpty == true,
+        '转存目标账号信息缺失，请重新选择目录',
+      );
+    }
     final provider = connector(session.platform),
         account = credential(session.platform);
-    if (!PublicShareRoute.uses(session) ||
-        session.platform == CloudPlatform.baidu) {
-      return provider.saveShare(session, files, target, account);
+    final owner = _currentId(session.platform);
+    final changedOwner = destination != null && session.accountId != owner;
+    final ownedShare = session.withAccount(owner);
+    if (!changedOwner &&
+        (!PublicShareRoute.uses(session) ||
+            session.platform == CloudPlatform.baidu)) {
+      _checkAccount(session.platform, account);
+      return provider.saveShare(ownedShare, files, target, account);
     }
     final link = session.sourceLink;
     require(link != null, '原分享信息缺失，请重新解析');
     final native = QuarkShareTransfer.inherit(
       session,
       await provider.openShare(link!, account),
-    );
+    ).withLink(link).withAccount(owner);
+    _checkAccount(session.platform, account);
     final parents = <String, List<CloudFile>>{};
     final selected = <CloudFile>[];
     for (final file in files) {
-      final parent = file.parentId == session.rootId
+      final parent = file.parentId.isEmpty || file.parentId == session.rootId
           ? native.rootId
           : file.parentId;
       final entries = parents[parent] ??= await provider.list(
@@ -695,6 +712,7 @@ class CloudRepository {
       selected.add(fresh!);
     }
     RequestScope.checkpoint();
+    _checkAccount(session.platform, account);
     await provider.saveShare(native, selected, target, account);
   });
 

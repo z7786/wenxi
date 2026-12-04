@@ -13,16 +13,18 @@ class PoolPreviewTarget {
     this.session,
     this.file,
     this.siblings,
-    this.parentId,
-  );
+    this.parentId, {
+    this.policyReason = '',
+  });
   final BrowseSession session;
   final CloudFile file;
   final List<CloudFile> siblings;
   final String parentId;
+  final String policyReason;
 }
 
 /// Lives only with a searched share's browser. Listing folders never redeems
-/// the grant; the preview route calls resolve when the user selects a file.
+/// the grant; preview, download and save resolve only selected ordinary files.
 class ResourcePoolPreview {
   ResourcePoolPreview({
     required this.source,
@@ -34,6 +36,8 @@ class ResourcePoolPreview {
   final ResourceSearchApi api;
   final CloudRepository cloud;
   final DateTime Function() clock;
+  bool get appliesToFileActions =>
+      source.poolSupported && source.recommendationId == 0;
   int? _accountRevision;
   final _files =
       <
@@ -47,7 +51,24 @@ class ResourcePoolPreview {
     List<String> folders,
     RequestScope scope, {
     String? sourceParentId,
-  }) => scope.run(() async {
+  }) => scope.run(
+    () => resolveInCurrentScope(
+      original,
+      file,
+      folders,
+      sourceParentId: sourceParentId,
+    ),
+  );
+
+  /// Reuse the caller's cancellation scope for queued downloads and saves.
+  Future<PoolPreviewTarget> resolveInCurrentScope(
+    BrowseSession original,
+    CloudFile file,
+    List<String> folders, {
+    String? sourceParentId,
+  }) async {
+    final cancellation = RequestScope.current;
+    require(cancellation != null, '资源操作请求已结束，请重试');
     require(
       original.mode == BrowseMode.share && !file.isDirectory,
       '请从分享文件列表中打开文件',
@@ -67,7 +88,7 @@ class ResourcePoolPreview {
     final key = jsonEncode(selection.toJson());
     final revision = cloud.sessionCredential(original)?.updatedAt;
     void checkpoint() {
-      require(!scope.token.isCancelled, '预览已取消');
+      require(!cancellation!.isCancelled, '资源操作已取消');
       require(
         cloud.sessionCredential(original)?.updatedAt == revision,
         '账号已变化，请重新打开文件列表',
@@ -85,7 +106,7 @@ class ResourcePoolPreview {
       final result = await OperationProgress.step(
         OperationStage.transfer,
         () => RequestScope.cancellable(
-          api.open(source, scope.token, selection: selection),
+          api.open(source, cancellation!, selection: selection),
         ),
       );
       checkpoint();
@@ -100,7 +121,13 @@ class ResourcePoolPreview {
           }.contains(result.reason)) {
         // Keep the current account/public-parser session and selected file when
         // the pool cannot store it. This creates no new share or cleanup task.
-        return PoolPreviewTarget(original, file, [file], sourceParent);
+        return PoolPreviewTarget(
+          original,
+          file,
+          [file],
+          sourceParent,
+          policyReason: result.policyReason,
+        );
       }
       require(result.transferred, result.message.ifEmpty('暂时未能生成新的分享链接'));
       require(
@@ -167,5 +194,5 @@ class ResourcePoolPreview {
       );
       return mapped;
     }, checkpoint);
-  });
+  }
 }

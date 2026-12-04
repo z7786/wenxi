@@ -106,6 +106,7 @@ class UploadManager extends ChangeNotifier {
     String folderName,
     List<XFile> files, {
     List<UploadFolder> folders = const [],
+    List<String> documents = const [],
   }) => _commands.run(() async {
     require(!_closing, '上传管理已关闭');
     await initialize();
@@ -156,11 +157,8 @@ class UploadManager extends ChangeNotifier {
       );
     }
 
-    for (final file in files) {
-      final size = await file.length(), modified = await file.lastModified();
-      require(file.path.isNotEmpty, '无法保留所选文件，请重新选择');
-      // Validate the file name before committing a task.
-      UploadFile(name: file.name, size: size, read: file.openRead);
+    void addFile(String path, UploadFile file) {
+      require(path.isNotEmpty, '无法保留所选文件，请重新选择');
       checkName(file.name);
       added.add(
         UploadTask(
@@ -169,14 +167,30 @@ class UploadManager extends ChangeNotifier {
           parent: parent,
           folderName: folderName,
           accountName: accountName,
-          path: file.path,
+          path: path,
           name: file.name,
-          size: size,
-          modifiedAt: modified.millisecondsSinceEpoch,
+          size: file.size,
+          modifiedAt: file.modifiedAt.millisecondsSinceEpoch,
           createdAt: DateTime.now().millisecondsSinceEpoch,
-          mimeType: file.mimeType ?? 'application/octet-stream',
+          mimeType: file.mimeType,
         ),
       );
+    }
+
+    for (final file in files) {
+      addFile(
+        file.path,
+        UploadFile(
+          name: file.name,
+          size: await file.length(),
+          modifiedAt: await file.lastModified(),
+          mimeType: file.mimeType ?? 'application/octet-stream',
+          read: file.openRead,
+        ),
+      );
+    }
+    for (final location in documents) {
+      addFile(location, await sources.describeDocument(location));
     }
     for (final folder in folders) {
       checkName(folder.name);
@@ -374,23 +388,9 @@ class UploadManager extends ChangeNotifier {
             t.status = UploadStatus.completed;
             return;
           }
-          final file = _sources[t.id] ?? XFile(t.path, name: t.name);
-          Future<void> validate() async {
-            guard();
-            try {
-              require(
-                await file.length() == t.size &&
-                    (await file.lastModified()).millisecondsSinceEpoch ==
-                        t.modifiedAt,
-                '本地文件已变化，请重新选择上传',
-              );
-            } on FileSystemException {
-              throw const AppException('本地文件已移走或缓存已清理，请重新选择上传');
-            }
-            guard();
-          }
-
-          await validate();
+          final file = _openFile(t);
+          await file.validate!();
+          guard();
           DiagnosticLog.event(
             'upload.file.start',
             fields: {'platform': t.session.platform.key, 'bytes': t.size},
@@ -399,14 +399,7 @@ class UploadManager extends ChangeNotifier {
             () => cloud.upload(
               t.session,
               t.parent,
-              UploadFile(
-                name: t.name,
-                size: t.size,
-                mimeType: t.mimeType,
-                modifiedAt: DateTime.fromMillisecondsSinceEpoch(t.modifiedAt),
-                read: file.openRead,
-                validate: validate,
-              ),
+              file,
               onProgress: (p) {
                 guard();
                 final now = watch.elapsedMilliseconds,
@@ -474,6 +467,38 @@ class UploadManager extends ChangeNotifier {
       completions.add(t);
       if (t.status == UploadStatus.completed) _sources.remove(t.id);
     }
+  }
+
+  UploadFile _openFile(UploadTask task) {
+    if (sources.isDocument(task.path)) {
+      return sources.openDocument(
+        task.path,
+        name: task.name,
+        size: task.size,
+        modifiedAt: task.modifiedAt,
+        mimeType: task.mimeType,
+      );
+    }
+    final file = _sources[task.id] ?? XFile(task.path, name: task.name);
+    return UploadFile(
+      name: task.name,
+      size: task.size,
+      mimeType: task.mimeType,
+      modifiedAt: DateTime.fromMillisecondsSinceEpoch(task.modifiedAt),
+      read: file.openRead,
+      validate: () async {
+        try {
+          require(
+            await file.length() == task.size &&
+                (await file.lastModified()).millisecondsSinceEpoch ==
+                    task.modifiedAt,
+            '本地文件已变化，请重新选择上传',
+          );
+        } on FileSystemException {
+          throw const AppException('本地文件已移走或缓存已清理，请重新选择上传');
+        }
+      },
+    );
   }
 
   Future<void> _runFolder(UploadTask task, void Function() guard) async {

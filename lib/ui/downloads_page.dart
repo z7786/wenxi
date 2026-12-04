@@ -256,65 +256,65 @@ class _DownloadsPageState extends State<DownloadsPage>
                     bottom: BorderSide(color: border(context), width: .5),
                   ),
                 ),
-                padding: const EdgeInsets.only(left: 16),
-                child: Row(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
+                ),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
-                      flex: 4,
-                      child: Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 4,
-                        children: [
-                          Text(
-                            '同时下载数：',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: secondary(context),
-                            ),
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 4,
+                      children: [
+                        Text(
+                          '同时下载数：',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: secondary(context),
                           ),
-                          DropdownButton<int>(
-                            key: const Key('download-concurrency'),
-                            value: concurrent,
-                            underline: const SizedBox.shrink(),
-                            isDense: true,
-                            padding: const EdgeInsets.symmetric(vertical: 7),
-                            iconSize: 16,
-                            iconEnabledColor: themeAccent(context),
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  fontSize: 13,
-                                  color: themeAccent(context),
-                                ),
-                            items: [
-                              for (final i in concurrencyOptions)
-                                DropdownMenuItem(value: i, child: Text('$i')),
-                              const DropdownMenuItem(
-                                value: 0,
-                                child: Text('自定义…'),
+                        ),
+                        DropdownButton<int>(
+                          key: const Key('download-concurrency'),
+                          value: concurrent,
+                          underline: const SizedBox.shrink(),
+                          isDense: true,
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          iconSize: 16,
+                          iconEnabledColor: themeAccent(context),
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                fontSize: 13,
+                                color: themeAccent(context),
                               ),
-                            ],
-                            selectedItemBuilder: (context) => List.generate(
-                              concurrencyOptions.length + 1,
-                              (_) => Text('$concurrent'),
+                          items: [
+                            for (final i in concurrencyOptions)
+                              DropdownMenuItem(value: i, child: Text('$i')),
+                            const DropdownMenuItem(
+                              value: 0,
+                              child: Text('自定义…'),
                             ),
-                            onChanged: (value) {
-                              if (value == 0) {
-                                editDownloadConcurrency(
-                                  context,
-                                  widget.services,
-                                );
-                              } else if (value != null) {
-                                busy(
-                                  context,
-                                  () => widget.services.updateSettings({
-                                    'concurrent': value,
-                                  }),
-                                );
-                              }
-                            },
+                          ],
+                          selectedItemBuilder: (context) => List.generate(
+                            concurrencyOptions.length + 1,
+                            (_) => Text('$concurrent'),
                           ),
-                        ],
-                      ),
+                          onChanged: (value) {
+                            if (value == 0) {
+                              editDownloadConcurrency(context, widget.services);
+                            } else if (value != null) {
+                              busy(
+                                context,
+                                () => widget.services.updateSettings({
+                                  'concurrent': value,
+                                }),
+                              );
+                            }
+                          },
+                        ),
+                      ],
                     ),
                     TextButton(
                       key: const Key('download-failure-help'),
@@ -348,18 +348,12 @@ class _DownloadsPageState extends State<DownloadsPage>
                         ),
                       ),
                     if (manager.activeCount > 0)
-                      Flexible(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 16),
-                          child: Text(
-                            '${formatBytes(all.where((t) => t.active).fold<int>(0, (n, t) => n + t.speed))}/s',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: themeAccent(context),
-                            ),
-                          ),
+                      Text(
+                        '${formatBytes(all.where((t) => t.active).fold<int>(0, (n, t) => n + t.speed))}/s',
+                        key: const Key('download-total-speed'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: themeAccent(context),
                         ),
                       ),
                   ],
@@ -1139,31 +1133,61 @@ class _DownloadsPageState extends State<DownloadsPage>
                           ],
                         ),
                       ),
-                    Text(
-                      done
-                          ? unavailable
-                                ? missing
-                                      ? '文件已被移动或删除'
-                                      : '请检查目录权限或存储设备'
-                                : '${availability.label} · ${formatBytes(task.total)}'
-                          : task.needsUcAuthorization
-                          ? '需要 UC 扫码授权，完成后继续下载'
-                          : task.error.isNotEmpty
-                          ? task.error
-                          : task.phase.isNotEmpty
-                          ? task.phase
-                          : running
-                          ? '${formatBytes(task.downloaded)} / ${task.total > 0 ? formatBytes(task.total) : '未知大小'} · ${formatBytes(task.speed)}/s'
-                          : '${task.status.label} · ${formatBytes(task.downloaded)} / ${formatBytes(task.total)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: task.error.isNotEmpty
-                            ? const Color(0xffff3b30)
-                            : secondary(context),
+                    if (running &&
+                        task.error.isEmpty &&
+                        task.phase.isEmpty &&
+                        !task.needsUcAuthorization)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 2,
+                        children: [
+                          Text(
+                            '${formatBytes(task.downloaded)} / ${task.total > 0 ? formatBytes(task.total) : '未知大小'}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: secondary(context),
+                            ),
+                          ),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${formatBytes(task.speed)}/s',
+                              key: ValueKey('download-speed-${task.id}'),
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: secondary(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Text(
+                        done
+                            ? unavailable
+                                  ? missing
+                                        ? '文件已被移动或删除'
+                                        : '请检查目录权限或存储设备'
+                                  : '${availability.label} · ${formatBytes(task.total)}'
+                            : task.needsUcAuthorization
+                            ? '需要 UC 扫码授权，完成后继续下载'
+                            : task.error.isNotEmpty
+                            ? task.error
+                            : task.phase.isNotEmpty
+                            ? task.phase
+                            : '${task.status.label} · ${formatBytes(task.downloaded)} / ${formatBytes(task.total)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: task.error.isNotEmpty
+                              ? const Color(0xffff3b30)
+                              : secondary(context),
+                        ),
                       ),
-                    ),
                     if (downloadEta(task) case final eta?)
                       Text(
                         eta,
@@ -1537,7 +1561,8 @@ class _DownloadsPageState extends State<DownloadsPage>
                         ListTile(
                           leading: const Icon(CupertinoIcons.doc_text),
                           title: const Text('下载并预览文档'),
-                          onTap: () => Navigator.pop(context, 'document-preview'),
+                          onTap: () =>
+                              Navigator.pop(context, 'document-preview'),
                         ),
                       if (task.status == DownloadStatus.completed &&
                           availability == FileAvailability.present) ...[

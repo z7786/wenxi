@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:asterlink/domain/playback.dart';
+import 'package:asterlink/domain/playback_source.dart';
 import 'package:asterlink/domain/models.dart';
 import 'package:asterlink/core/operation_progress.dart';
 import 'package:asterlink/main.dart';
@@ -2241,6 +2242,42 @@ void main() {
     },
   );
 
+  for (final native in [false, true]) {
+    testWidgets('Subtitles stay fixed while controls toggle (native=$native)', (
+      tester,
+    ) async {
+      final fixture = PlaybackFixture();
+      fixture.configureBackend = (backend) => backend.nativeSubtitles = native;
+      await render(tester, suppliedFixture: fixture);
+      await fixture.controller.updatePreferences(
+        fixture.controller.preferences.copyWith(subtitleBottom: .12),
+      );
+      await tester.pumpAndSettle();
+      final caption = find.byKey(const Key('player-captions'));
+      final bounds = native ? null : tester.getRect(caption);
+      final bottom = native
+          ? fixture.current.subtitlePresentations.last.bottom
+          : null;
+      for (var i = 0; i < 2; i++) {
+        await tester.tapAt(const Offset(196, 300));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump(const Duration(milliseconds: 60));
+        if (native) {
+          expect(fixture.current.subtitlePresentations.last.bottom, bottom);
+        } else {
+          expect(tester.getRect(caption), bounds);
+        }
+        await tester.pumpAndSettle();
+        if (native) {
+          expect(fixture.current.subtitlePresentations.last.bottom, bottom);
+        } else {
+          expect(tester.getRect(caption), bounds);
+        }
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Desktop subtitle size reaches 120 and is persisted', (
     tester,
   ) async {
@@ -2413,7 +2450,7 @@ void main() {
           .value;
       expect(opacity(), allOf(greaterThan(0), lessThan(1)));
       expect(tester.element(top), same(element));
-      expect(tester.getRect(caption).top, greaterThan(initialCaption.top));
+      expect(tester.getRect(caption), initialCaption);
       tester.view.padding = FakeViewPadding();
       tester.view.viewPadding = FakeViewPadding();
       await tester.pump(const Duration(milliseconds: 16));
@@ -2422,7 +2459,7 @@ void main() {
       expect(opacity(), 0);
       expect(tester.element(top), same(element));
       expect(find.byKey(const Key('player-top-controls')), findsNothing);
-      expect(tester.getRect(caption).top, greaterThan(initialCaption.top));
+      expect(tester.getRect(caption), initialCaption);
     },
   );
 
@@ -3665,6 +3702,61 @@ void main() {
       expect(reopened.history.brightnessFor('b'), other);
     },
   );
+
+  testWidgets('Opaque local video brightness survives next and reopen', (
+    tester,
+  ) async {
+    const entries = [
+      PlaybackEntry(
+        id: 'local-1',
+        key: 'local-1',
+        name: '第一集.mp4',
+        video: true,
+        source: PlaybackSource.local(
+          path: 'content://media/external/video/media/101',
+          downloadId: 'first',
+        ),
+      ),
+      PlaybackEntry(
+        id: 'local-2',
+        key: 'local-2',
+        name: '第二集.mp4',
+        video: true,
+        source: PlaybackSource.local(
+          path: 'content://downloads/document/msf%3A102',
+          downloadId: 'second',
+        ),
+      ),
+    ];
+    final fixture = PlaybackFixture(suppliedEntries: entries);
+    final device = _BrightnessDevice();
+    await render(tester, suppliedFixture: fixture, suppliedDevice: device);
+    expect(fixture.controller.folderKey, isNull);
+    final brightnessKey = fixture.controller.brightnessKey;
+    expect(brightnessKey, isNotNull);
+    await tester.dragFrom(const Offset(90, 400), const Offset(0, -180));
+    await tester.pumpAndSettle();
+    final adjusted = device.brightness;
+    expect(adjusted, greaterThan(.2));
+    expect(fixture.history.brightnessFor(brightnessKey), adjusted);
+    await fixture.controller.next();
+    await tester.pumpAndSettle();
+    expect(device.brightness, adjusted);
+    expect(fixture.controller.brightnessKey, brightnessKey);
+    expect(fixture.controller.folderKey, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(device.finished, isTrue);
+    await fixture.controller.close();
+    final reopened = PlaybackFixture(
+      sharedStore: fixture.store,
+      suppliedEntries: entries,
+    );
+    final nextDevice = _BrightnessDevice()..initialBrightness = .05;
+    await render(tester, suppliedFixture: reopened, suppliedDevice: nextDevice);
+    expect(nextDevice.brightness, adjusted);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Leaving during a brightness gesture saves its latest target', (
     tester,

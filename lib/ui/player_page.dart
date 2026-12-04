@@ -93,7 +93,6 @@ class _PlayerPageState extends State<PlayerPage>
   double _nativeSubtitleHeight = 0,
       _nativeSubtitleWidth = 0,
       _nativeSubtitleBottom = 0,
-      _nativeSubtitleLift = 0,
       _nativeSubtitleSize = 22;
   bool _lockVisible = false;
   late final AnimationController _chrome;
@@ -410,12 +409,10 @@ class _PlayerPageState extends State<PlayerPage>
               width: _nativeSubtitleWidth,
               height: _nativeSubtitleHeight,
               backgroundColor: controller.preferences.subtitleBackgroundArgb,
-              bottom:
-                  ((_nativeSubtitleBottom +
-                              _nativeSubtitleLift *
-                                  (visible && !locked ? 1 : 0)) /
-                          _nativeSubtitleHeight)
-                      .clamp(0, .6),
+              bottom: (_nativeSubtitleBottom / _nativeSubtitleHeight).clamp(
+                0,
+                .6,
+              ),
             )
             .catchError((Object error, StackTrace stack) {
               DiagnosticLog.error('player.subtitle_layout', error, stack);
@@ -535,7 +532,7 @@ class _PlayerPageState extends State<PlayerPage>
         !device.supportsBrightness) {
       return Future.value();
     }
-    final folder = controller.folderKey;
+    final folder = controller.brightnessKey;
     final saved = controller.history.brightnessFor(folder);
     final state = (folder, controller.remembersFolder, saved);
     if (_brightnessState == state) return _brightnessWork;
@@ -1573,7 +1570,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (startX >= sideWidth && startX <= _viewportWidth - sideWidth) return;
     _verticalActive = true;
     _brightnessDrag = startX < sideWidth;
-    _brightnessFolder = controller.folderKey;
+    _brightnessFolder = controller.brightnessKey;
     _brightnessChanged = false;
     _verticalInitial = _brightnessDrag
         ? device.brightness
@@ -3486,19 +3483,6 @@ class _PlayerPageState extends State<PlayerPage>
                   final captions = state.subtitle
                       .where((line) => line.trim().isNotEmpty)
                       .join('\n');
-                  final controlsHeight = device.isTelevision
-                      ? 190.0 * _chromePreferences.controlsScale +
-                            (box.maxHeight * .05).clamp(12.0, 27.0)
-                      : 100.0 * _chromePreferences.controlsScale +
-                            insets.bottom +
-                            (_separateTimeline(
-                                  (box.maxWidth - insets.horizontal) /
-                                          _chromePreferences.controlsScale -
-                                      32,
-                                  media.textScaler,
-                                )
-                                ? media.textScaler.scale(12) * 1.4 + 4
-                                : 0);
                   final captionBottom = pip
                       ? desktopPip
                             ? 54.0
@@ -3512,17 +3496,9 @@ class _PlayerPageState extends State<PlayerPage>
                                 insets.bottom,
                           ),
                         );
-                  final captionLift = pip
-                      ? 0.0
-                      : math.max(
-                          0.0,
-                          math.min(box.maxHeight * .55, controlsHeight) -
-                              captionBottom,
-                        );
                   _nativeSubtitleHeight = box.maxHeight;
                   _nativeSubtitleWidth = box.maxWidth;
                   _nativeSubtitleBottom = captionBottom;
-                  _nativeSubtitleLift = captionLift;
                   _nativeSubtitleSize = pip
                       ? 12
                       : controller.preferences.subtitleSize;
@@ -3664,22 +3640,14 @@ class _PlayerPageState extends State<PlayerPage>
                           right: 16,
                           bottom: captionBottom,
                           child: IgnorePointer(
-                            child: AnimatedBuilder(
-                              animation: _chrome,
-                              builder: (_, child) => Transform.translate(
-                                offset: Offset(0, -captionLift * _chrome.value),
-                                child: child,
-                              ),
-                              child: SubtitleCaption(
-                                text: captions,
-                                textKey: const Key('player-captions'),
-                                size: pip
-                                    ? 12
-                                    : controller.preferences.subtitleSize,
-                                backgroundColor: controller
-                                    .preferences
-                                    .subtitleBackgroundArgb,
-                              ),
+                            child: SubtitleCaption(
+                              text: captions,
+                              textKey: const Key('player-captions'),
+                              size: pip
+                                  ? 12
+                                  : controller.preferences.subtitleSize,
+                              backgroundColor:
+                                  controller.preferences.subtitleBackgroundArgb,
                             ),
                           ),
                         ),

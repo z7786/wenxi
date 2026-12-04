@@ -83,7 +83,10 @@ import 'data/providers/wopan.dart';
 import 'data/providers/pan115.dart';
 import 'data/sources/service.dart';
 import 'data/resource_search.dart';
+import 'data/resource_file_actions.dart';
 import 'data/resource_search_api.dart';
+import 'data/app_activity.dart';
+import 'platform/usage_metrics.dart';
 
 class AppServices extends ChangeNotifier {
   AppServices({
@@ -113,6 +116,15 @@ class AppServices extends ChangeNotifier {
   }) : _instanceLock = instanceLock,
        _preloadResources = platformFeatures || resourceSearch != null {
     vault = Vault(store);
+    appActivity = AppActivity(
+      store,
+      platform: Platform.operatingSystem,
+      enabled: platformFeatures,
+      clock: clock,
+      allowed: Platform.isAndroid
+          ? () async => (await const UsageMetrics().status()).consent == true
+          : null,
+    );
     if (platformFeatures && WindowsPlayerComponents.isSupported) {
       WindowsPlayerComponents.shared.acceleration = () =>
           settings.githubAcceleration;
@@ -368,6 +380,12 @@ class AppServices extends ChangeNotifier {
           ? lan.resolveDownload(spec)
           : RemoteSources.owns(spec)
           ? sources.refreshDownload(spec)
+          : ResourceFileActions.owns(spec)
+          ? ResourceFileActions.refreshDownload(
+              spec,
+              cloud: cloud,
+              api: this.resourceSearch.api,
+            )
           : cloud.refresh(spec),
       checkNewCloudTask: control.checkCloud,
       onGuestDownload: requestGuestDownloadNotice,
@@ -487,6 +505,7 @@ class AppServices extends ChangeNotifier {
   late final ParserRuleHub parserRules;
   late final RemoteSources sources;
   late final ResourceSearch resourceSearch;
+  late final AppActivity appActivity;
 
   void refreshEntryData() {
     if (_closed) return;
@@ -1207,6 +1226,7 @@ class AppServices extends ChangeNotifier {
   };
   Future<void> close() async {
     if (_closed) return;
+    appActivity.close();
     await FloatingPlaybackManager.maybeOf(store)?.close();
     if (platformFeatures) await WindowsPlayerComponents.shared.close();
     resourceSearch.dispose();

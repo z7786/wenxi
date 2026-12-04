@@ -6,9 +6,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import '../download/navigation_transfers.dart';
 import 'navigation_transfer_icon.dart';
+import 'navigation_icon.dart';
 import '../domain/appearance.dart';
 import 'app_theme.dart';
 import 'liquid_glass.dart';
@@ -609,13 +609,7 @@ class _NavigationTabContentState extends State<_NavigationTabContent>
                         color: color!,
                         transfers: widget.transfers,
                       )
-                    : SvgPicture.asset(
-                        widget.asset,
-                        width: 25,
-                        height: 25,
-                        colorFilter: ColorFilter.mode(color!, BlendMode.srcIn),
-                        excludeFromSemantics: true,
-                      ),
+                    : NavigationIcon(asset: widget.asset, color: color!),
               ),
             ),
             const SizedBox(height: 4),

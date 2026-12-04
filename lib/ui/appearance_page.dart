@@ -1,6 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'navigation_icon.dart';
 import 'app_switch.dart';
 import '../app_services.dart';
 import '../domain/appearance.dart';
@@ -115,15 +115,10 @@ class _AppearancePageState extends State<AppearancePage> {
                     clipBehavior: Clip.antiAlias,
                     child: AppSwitchListTile(
                       key: const Key('appearance-hide-resource-navigation'),
-                      secondary: SvgPicture.asset(
-                        'assets/navigation/search.svg',
-                        width: 24,
-                        height: 24,
-                        colorFilter: ColorFilter.mode(
-                          themeAccent(context),
-                          BlendMode.srcIn,
-                        ),
-                        excludeFromSemantics: true,
+                      secondary: NavigationIcon(
+                        asset: 'assets/navigation/search.svg',
+                        size: 24,
+                        color: themeAccent(context),
                       ),
                       title: const Text('隐藏底栏资源入口'),
                       subtitle: const Text('隐藏后从解析页的「资源」按钮进入，桌面侧栏同步隐藏。'),

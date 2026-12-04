@@ -1,6 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'navigation_icon.dart';
 import '../data/backgrounds.dart';
 import '../domain/settings.dart';
 import 'app_background.dart';
@@ -128,15 +128,10 @@ class _AppearancePreviewState extends State<AppearancePreview> {
                                       ),
                                       onPressed: () =>
                                           setState(() => selected = 1),
-                                      icon: SvgPicture.asset(
-                                        'assets/navigation/search.svg',
-                                        width: 17,
-                                        height: 17,
-                                        colorFilter: ColorFilter.mode(
-                                          colors.primary,
-                                          BlendMode.srcIn,
-                                        ),
-                                        excludeFromSemantics: true,
+                                      icon: NavigationIcon(
+                                        asset: 'assets/navigation/search.svg',
+                                        size: 17,
+                                        color: colors.primary,
                                       ),
                                       label: const Text('资源'),
                                     ),

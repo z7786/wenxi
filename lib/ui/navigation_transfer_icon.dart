@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'navigation_icon.dart';
 import '../download/navigation_transfers.dart';
 
 /// Only this icon listens to queue progress; pages and glass layers stay out of
@@ -131,15 +131,10 @@ class _NavigationTransferIconState extends State<NavigationTransferIcon>
                             size: widget.size - 2,
                             color: success,
                           )
-                        : SvgPicture.asset(
-                            widget.asset,
-                            width: widget.size,
-                            height: widget.size,
-                            colorFilter: ColorFilter.mode(
-                              widget.color,
-                              BlendMode.srcIn,
-                            ),
-                            excludeFromSemantics: true,
+                        : NavigationIcon(
+                            asset: widget.asset,
+                            size: widget.size,
+                            color: widget.color,
                           ),
                   ),
                 ),
