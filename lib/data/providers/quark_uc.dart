@@ -15,9 +15,7 @@ import '../../diagnostics/app_log.dart';
 part 'uploads/quark_upload.dart';
 
 class QuarkUcCapacityExceeded extends AppException {
-  const QuarkUcCapacityExceeded([
-    super.message = '网盘空间不足，可尝试打开实用性功能的突破文件大小限制再试',
-  ]);
+  const QuarkUcCapacityExceeded([super.message = '网盘空间不足，请清理网盘空间后重试']);
 }
 
 /// Related protocols share mapping code; UC session and transfer parameters stay explicit.

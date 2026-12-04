@@ -40,7 +40,6 @@ class ExperimentalFeaturesPage extends StatelessWidget {
     required String guestDescription,
     required String guestSetting,
     required bool guestEnabled,
-    bool? authenticatedEnabled,
     bool guestDefaultOn = false,
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -59,37 +58,14 @@ class ExperimentalFeaturesPage extends StatelessWidget {
           side: BorderSide(color: border(context), width: .7),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            _toggle(
-              context,
-              setting: guestSetting,
-              title: '游客下载',
-              description: guestDefaultOn
-                  ? '$guestDescription已登录时优先使用账号解析下载。此开关默认开启，账号下载失败后允许尝试游客下载；关闭后仅使用账号下载。未登录时仍自动使用游客下载。'
-                  : '$guestDescription未登录对应网盘时自动使用；登录后开启此项才会优先尝试游客下载。',
-              value: guestEnabled,
-            ),
-            if (authenticatedEnabled != null) ...[
-              Divider(
-                height: 1,
-                thickness: .6,
-                indent: 16,
-                endIndent: 16,
-                color: border(context),
-              ),
-              _toggle(
-                context,
-                setting: 'quarkAuthenticatedDirectDownload',
-                title: '突破文件大小限制',
-                description:
-                    '需要登录夸克账号。默认正常转存下载；检测到网盘空间不足时，自动为当前下载尝试免转存，无需手动开启。'
-                    '开启后优先使用免转存下载，接口不可用时尝试正常下载。'
-                    '此开关不改变视频播放路线；分享播放遇到网盘空间不足时也会自动尝试免转存播放。',
-                value: authenticatedEnabled,
-              ),
-            ],
-          ],
+        child: _toggle(
+          context,
+          setting: guestSetting,
+          title: '游客下载',
+          description: guestDefaultOn
+              ? '$guestDescription已登录时优先使用账号解析下载。此开关默认开启，账号下载失败后允许尝试游客下载；关闭后仅使用账号下载。未登录时仍自动使用游客下载。'
+              : '$guestDescription未登录对应网盘时自动使用；登录后开启此项才会优先尝试游客下载。',
+          value: guestEnabled,
         ),
       ),
     ],
@@ -113,7 +89,6 @@ class ExperimentalFeaturesPage extends StatelessWidget {
                 guestDescription: '单个文件不能超过 50 MB。',
                 guestSetting: 'quarkGuestDirectDownload',
                 guestEnabled: settings.quarkGuestDirectDownload,
-                authenticatedEnabled: settings.quarkAuthenticatedDirectDownload,
               ),
               const SizedBox(height: 24),
               _cloud(

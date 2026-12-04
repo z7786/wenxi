@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:asterlink/app_services.dart';
+import 'package:asterlink/core/json.dart';
 import 'package:asterlink/data/http.dart';
 import 'package:asterlink/data/providers/cookie_cloud.dart';
 import 'package:asterlink/data/state_store.dart';
@@ -114,7 +115,7 @@ void main() {
     });
 
     test(
-      '${platform.key} signed-in direct downloads follow the current flag',
+      '${platform.key} signed-in guest downloads follow the current flag',
       () async {
         final http = transport(requireAccount: true);
         final services = servicesFor(http, {
@@ -130,8 +131,8 @@ void main() {
         expect(http.calls, isEmpty);
 
         await services.updateSettings({guestFlag: true});
-        // Guest restrictions may fall back to normal transfer, but must not
-        // silently enable the separately controlled authenticated direct path.
+        // Guest restrictions fall back to normal transfer. Account direct
+        // recovery is reserved for a later cloud-capacity failure.
         expect(
           await connector.tryShareDownload(session, file, account),
           isNull,
@@ -166,36 +167,31 @@ void main() {
     );
 
     test(
-      '${platform.key} authenticated route stays independent of guest option',
+      '${platform.key} legacy account-direct setting cannot bypass normal transfer',
       () async {
         final http = transport(requireAccount: true);
-        final services = servicesFor(http, {flag: true});
+        final services = servicesFor(http, {
+          flag: true,
+          guestFlag: false,
+          'ucGuestDownloadPolicy': 1,
+        });
         final connector =
             services.cloud.connector(platform) as CookieCloudConnector;
         final spec = await connector.tryShareDownload(session, file, account);
-        if (quark) {
-          expect(spec!.expectedSize, file.size);
-          expect(spec.guestDownload, isFalse);
-          expect(http.calls, hasLength(2));
-          expect(http.calls.first.headers['Cookie'], contains('__pus=account'));
-          http.calls.clear();
-          await services.updateSettings({guestFlag: true});
-          final fallback = await connector.tryShareDownload(
-            session,
-            file,
-            account,
-          );
-          expect(fallback, isNotNull);
-          expect(fallback!.guestDownload, isFalse);
-          expect(http.calls, hasLength(3));
-          expect(http.calls.first.headers['Cookie'], isEmpty);
-        } else {
-          // Old UC settings must not re-enable the removed authenticated feature.
-          expect(spec, isNull);
-          expect(http.calls, hasLength(1));
-          expect(http.calls.single.headers['Cookie'], isEmpty);
-          expect(services.settings.toJson().containsKey(flag), isFalse);
-        }
+        expect(spec, isNull);
+        expect(http.calls, isEmpty);
+        expect(services.settings.toJson().containsKey(flag), isFalse);
+
+        await services.updateSettings({guestFlag: true});
+        final fallback = await connector.tryShareDownload(
+          session,
+          file,
+          account,
+        );
+        expect(fallback, isNull);
+        expect(http.calls, hasLength(1));
+        expect(http.calls.single.headers['Cookie'], isEmpty);
+        expect(services.store.data.obj('settings').containsKey(flag), isFalse);
       },
     );
     test(

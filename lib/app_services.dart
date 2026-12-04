@@ -200,8 +200,6 @@ class AppServices extends ChangeNotifier {
         final current = settings;
         return switch ((platform, authenticated)) {
           (CloudPlatform.quark, false) => current.quarkGuestDirectDownload,
-          (CloudPlatform.quark, true) =>
-            current.quarkAuthenticatedDirectDownload,
           (CloudPlatform.uc, false) => current.ucGuestDirectDownload,
           (CloudPlatform.uc, true) => false,
           _ => false,

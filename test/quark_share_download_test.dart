@@ -916,7 +916,7 @@ void main() {
           isA<AppException>().having(
             (e) => e.message,
             'message',
-            '网盘空间不足，可尝试打开实用性功能的突破文件大小限制再试',
+            '网盘空间不足，请清理网盘空间后重试',
           ),
         ),
       );

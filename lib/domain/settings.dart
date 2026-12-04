@@ -58,7 +58,6 @@ class AppSettings {
     this.clipboardRecognition = true,
     this.quarkGuestDirectDownload = false,
     this.ucGuestDirectDownload = true,
-    this.quarkAuthenticatedDirectDownload = false,
     this.hideGuestDownloadNotice = false,
     this.hideBaiduDownloadNotice = false,
     this.baiduDownloadNoticeRead = false,
@@ -94,7 +93,6 @@ class AppSettings {
   final bool clipboardRecognition;
   final bool quarkGuestDirectDownload;
   final bool ucGuestDirectDownload;
-  final bool quarkAuthenticatedDirectDownload;
   final bool hideGuestDownloadNotice;
   final bool hideBaiduDownloadNotice;
   final bool baiduDownloadNoticeRead;
@@ -195,7 +193,6 @@ class AppSettings {
     'quarkGuestDirectDownload': quarkGuestDirectDownload,
     'ucGuestDirectDownload': ucGuestDirectDownload,
     'ucGuestDownloadPolicy': 1,
-    'quarkAuthenticatedDirectDownload': quarkAuthenticatedDirectDownload,
     'hideGuestDownloadNotice': hideGuestDownloadNotice,
     'hideBaiduDownloadNotice': hideBaiduDownloadNotice,
     'baiduDownloadNoticeRead': baiduDownloadNoticeRead,
@@ -260,10 +257,6 @@ class AppSettings {
     ucGuestDirectDownload: j.integer('ucGuestDownloadPolicy') >= 1
         ? j.boolean('ucGuestDirectDownload', true)
         : true,
-    quarkAuthenticatedDirectDownload: j.boolean(
-      'quarkAuthenticatedDirectDownload',
-      false,
-    ),
     hideGuestDownloadNotice: j.boolean('hideGuestDownloadNotice', false),
     hideBaiduDownloadNotice: j.boolean('hideBaiduDownloadNotice', false),
     baiduDownloadNoticeRead: j.boolean('baiduDownloadNoticeRead', false),
