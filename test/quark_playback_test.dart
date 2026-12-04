@@ -105,12 +105,7 @@ class _Fixture {
       http,
       vault,
       cleanups,
-      directShareDownloadEnabled: (platform, authenticated) =>
-          platform == CloudPlatform.quark &&
-          authenticated &&
-          AppSettings.fromJson(
-            store.data.obj('settings'),
-          ).quarkAuthenticatedDirectDownload,
+      directShareDownloadEnabled: (_, _) => false,
     );
   }
   late final Credential account;
@@ -654,14 +649,15 @@ void main() {
 
   for (final enabled in [false, true]) {
     test(
-      'large share plays after quota rejection with download bypass=$enabled',
+      'large share plays after quota rejection with legacy download bypass=$enabled',
       () async {
         f.fileSize = 8 * 1024 * 1024 * 1024;
         f.capacityExceeded = true;
         await f.store.change(
-          (draft) => draft['settings'] = const AppSettings().update({
+          (draft) => draft['settings'] = {
+            ...const AppSettings().toJson(),
             'quarkAuthenticatedDirectDownload': enabled,
-          }).toJson(),
+          },
         );
         final settings = encoded(f.store.data['settings']);
         final source = await f.play(_share);
@@ -686,15 +682,16 @@ void main() {
   }
 
   test(
-    'large share playback survives enable then disable in the same app and session',
+    'large share playback remains adaptive after replacing legacy settings',
     () async {
       f.fileSize = 8 * 1024 * 1024 * 1024;
       f.capacityExceeded = true;
       for (final enabled in [false, true, false]) {
         await f.store.change(
-          (draft) => draft['settings'] = AppSettings.fromJson(
-            draft.obj('settings'),
-          ).update({'quarkAuthenticatedDirectDownload': enabled}).toJson(),
+          (draft) => draft['settings'] = {
+            ...draft.obj('settings'),
+            'quarkAuthenticatedDirectDownload': enabled,
+          },
         );
         final source = await f.play(_share);
         expect(source.url, 'https://dl.quark.cn/share-original');
@@ -708,7 +705,7 @@ void main() {
       expect(
         AppSettings.fromJson(
           f.store.data.obj('settings'),
-        ).quarkAuthenticatedDirectDownload,
+        ).toJson().containsKey('quarkAuthenticatedDirectDownload'),
         isFalse,
       );
     },
@@ -817,7 +814,6 @@ void main() {
       await player.start();
       expect(player.error, isEmpty);
       await player.seek(const Duration(seconds: 120));
-      await services.updateSettings({'quarkAuthenticatedDirectDownload': true});
       await player.load(
         0,
         refreshSource: true,
@@ -826,9 +822,6 @@ void main() {
       expect(player.error, isEmpty);
       await player.close();
       final record = PlaybackStore(f.store).recent.single;
-      await services.updateSettings({
-        'quarkAuthenticatedDirectDownload': false,
-      });
       final restored = await restoreRecentPlayback(
         services,
         record,
@@ -853,12 +846,13 @@ void main() {
 
   for (final enabled in [false, true]) {
     test(
-      'normal share retains fast playback when download bypass=$enabled',
+      'normal share retains fast playback when legacy download bypass=$enabled',
       () async {
         await f.store.change(
-          (draft) => draft['settings'] = const AppSettings().update({
+          (draft) => draft['settings'] = {
+            ...const AppSettings().toJson(),
             'quarkAuthenticatedDirectDownload': enabled,
-          }).toJson(),
+          },
         );
         final source = await f.play(_share);
         expect(source.cleanup, isNotNull);
