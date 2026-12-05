@@ -365,6 +365,40 @@ void main() {
   });
 
   test(
+    'picker cache survives a failed upload and is cleaned after retry',
+    () async {
+      await manager.close();
+      manager.dispose();
+      manager = UploadManager(
+        store: store,
+        cloud: cloud,
+        sources: UploadSources(
+          android: true,
+          temporaryDirectory: () async => root,
+        ),
+      );
+      final cache = Directory(
+        p.join(root.path, '12345678-1234-1234-1234-123456789abc'),
+      );
+      await cache.create();
+      final copy = await File(
+        p.join(cache.path, 'picked.txt'),
+      ).writeAsString('picked');
+      provider.fail = true;
+      final id = (await manager.enqueue(session, '0', 'Root', [
+        XFile(copy.path),
+      ])).single;
+      await until(() => manager.task(id)!.status == UploadStatus.failed);
+      expect(await copy.exists(), isTrue);
+
+      provider.fail = false;
+      await manager.retry(id);
+      await until(() => manager.task(id)!.status == UploadStatus.completed);
+      await until(() => !cache.existsSync());
+    },
+  );
+
+  test(
     'cancel active request continues queue and never reports late success',
     () async {
       provider.hold = Completer<void>();

@@ -12,6 +12,9 @@ import 'package:asterlink/app_services.dart';
 import 'package:asterlink/core/json.dart';
 import 'package:asterlink/data/state_store.dart';
 import 'package:asterlink/data/providers/webdav.dart';
+import 'package:asterlink/data/providers/network_storage.dart';
+import 'package:asterlink/domain/network_storage.dart';
+import 'network_storage_test.dart' show MemoryNetworkFiles;
 import 'package:asterlink/data/classified_backup.dart';
 import 'package:asterlink/data/cloud_favorites.dart';
 import 'package:asterlink/domain/webdav.dart';
@@ -413,6 +416,74 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final platform in [CloudPlatform.ftp, CloudPlatform.smb]) {
+    testWidgets(
+      '${platform.shortName} connection saves its account without persisting a temporary password',
+      (tester) async {
+        final services = await render(tester);
+        final storage = MemoryNetworkFiles();
+        final original = services.cloud.connector(platform);
+        var connector = NetworkStorageConnector(
+          platform,
+          factory: storage.create,
+        );
+        services.cloud.connectors[platform] = connector;
+        addTearDown(() async {
+          services.cloud.connectors[platform] = original;
+          await tester.runAsync(connector.close);
+        });
+        final context = tester.element(find.byType(BackupPage));
+        await tester.runAsync(() async {
+          unawaited(openLogin(context, services, platform, addAccount: true));
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        });
+        await tester.pumpAndSettle();
+        final address = platform == CloudPlatform.ftp
+            ? 'ftp://fixture.invalid/'
+            : 'smb://fixture.invalid/share/';
+        await tester.enterText(find.byKey(const Key('webdav-url')), address);
+        await tester.enterText(
+          find.byKey(const Key('webdav-username')),
+          'tester',
+        );
+        await tester.ensureVisible(find.byKey(const Key('webdav-password')));
+        await tester.enterText(
+          find.byKey(const Key('webdav-password')),
+          'temporary-test-secret',
+        );
+        await tester.ensureVisible(find.text('连接并保存'));
+        await tester.tap(find.text('连接并保存'));
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(WebDavLoginPage), findsNothing);
+        final credential = services.vault.credential(platform)!;
+        expect(credential.field('rememberPassword'), 'false');
+        expect(
+          jsonEncode(services.store.data),
+          isNot(contains('temporary-test-secret')),
+        );
+        expect(connector.hasPassword(credential), isTrue);
+        final session = await services.cloud.personal(platform);
+        expect(
+          session.meta('networkRoot'),
+          NetworkStorageLocation(address, platform).base,
+        );
+        // Recreate the protocol service to model a restart: saved account remains,
+        // but a temporary password must be entered again before reading a backup.
+        await connector.close();
+        connector = NetworkStorageConnector(platform, factory: storage.create);
+        services.cloud.connectors[platform] = connector;
+        expect(connector.hasPassword(credential), isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'WebDAV connection prefills legacy settings, defaults to temporary password and leaves no cancelled account',

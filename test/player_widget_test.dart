@@ -2338,6 +2338,46 @@ void main() {
     const Size(844, 390),
   ]) {
     testWidgets(
+      'Subtitle foreground color is editable, cancelable and remembered at $size',
+      (tester) async {
+        final page = await render(tester, size: size);
+        await openSetting(tester, '字幕');
+        final button = find.byKey(const Key('subtitle-text-color'));
+        await tester.scrollUntilVisible(
+          button,
+          120,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('player-panel')),
+                matching: find.byType(Scrollable),
+              )
+              .last,
+        );
+        await tester.pumpAndSettle();
+        await tap(tester, button);
+        final hex = find.byKey(const Key('subtitle-text-hex'));
+        await tester.ensureVisible(hex);
+        await tester.enterText(hex, '#FFC020');
+        await tester.pump();
+        await tap(tester, find.text('确定'));
+        expect(page.fixture.history.preferences.subtitleColor, 0xffc020);
+        final caption = tester.widget<SubtitleCaption>(
+          find.ancestor(
+            of: find.byKey(const Key('player-captions')),
+            matching: find.byType(SubtitleCaption),
+          ),
+        );
+        expect(caption.textColor, 0xffc020);
+        await tap(tester, button);
+        await tester.ensureVisible(hex);
+        expect(tester.widget<TextField>(hex).controller!.text, '#FFC020');
+        await tester.enterText(hex, '#123456');
+        await tap(tester, find.text('取消'));
+        expect(page.fixture.history.preferences.subtitleColor, 0xffc020);
+        expect(tester.takeException(), isNull);
+      },
+    );
+    testWidgets(
       'Subtitle background can be customized and remembered at $size',
       (tester) async {
         final page = await render(tester, size: size);

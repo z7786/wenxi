@@ -98,6 +98,11 @@ class UploadManager extends ChangeNotifier {
       }
     }
     if (changed) await _save();
+    for (final task in _tasks.where(
+      (t) => t.status == UploadStatus.completed,
+    )) {
+      await _releaseSource(task);
+    }
   }
 
   Future<List<String>> enqueue(
@@ -465,7 +470,10 @@ class UploadManager extends ChangeNotifier {
       // A cancelled commit may still have reached the provider. Refresh rather
       // than claiming that cancellation removed the remote file.
       completions.add(t);
-      if (t.status == UploadStatus.completed) _sources.remove(t.id);
+      if (t.status == UploadStatus.completed) {
+        _sources.remove(t.id);
+        await _releaseSource(t);
+      }
     }
   }
 
@@ -816,6 +824,23 @@ class UploadManager extends ChangeNotifier {
     _schedule();
   });
 
+  Future<void> _releaseSource(UploadTask task) async {
+    if (task.isFolder ||
+        _tasks.any(
+          (other) =>
+              other != task &&
+              other.path == task.path &&
+              other.status != UploadStatus.completed,
+        )) {
+      return;
+    }
+    try {
+      await sources.releasePickedFile(task.path);
+    } catch (error, stack) {
+      DiagnosticLog.error('upload.source_cleanup_failed', error, stack);
+    }
+  }
+
   Future<void> remove(String id) async {
     final t = task(id);
     require(t == null || !t.active, '请先取消上传');
@@ -823,6 +848,7 @@ class UploadManager extends ChangeNotifier {
     _tasks.remove(t);
     _sources.remove(id);
     _fresh.remove(id);
+    if (t != null) await _releaseSource(t);
     await _save();
     notifyListeners();
   }
@@ -834,6 +860,11 @@ class UploadManager extends ChangeNotifier {
       ))
         if (_runs[task.id] case final run?) run.done.future,
     ]);
+    for (final task in _tasks.where(
+      (t) => t.status == UploadStatus.completed,
+    )) {
+      await _releaseSource(task);
+    }
     _tasks.removeWhere((t) => t.status == UploadStatus.completed);
     await _save();
     notifyListeners();

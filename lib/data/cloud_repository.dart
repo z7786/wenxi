@@ -32,6 +32,7 @@ import 'providers/feijipan.dart';
 import 'providers/pikpak.dart';
 import 'providers/github.dart';
 import 'providers/webdav.dart';
+import 'providers/network_storage.dart';
 import 'providers/quark.dart';
 import 'providers/uc.dart';
 import 'providers/pan123.dart';
@@ -88,6 +89,8 @@ class CloudRepository {
     );
     connectors = {
       CloudPlatform.webdav: WebDavConnector(),
+      CloudPlatform.ftp: NetworkStorageConnector(CloudPlatform.ftp),
+      CloudPlatform.smb: NetworkStorageConnector(CloudPlatform.smb),
       CloudPlatform.github: GitHubConnector(
         http,
         acceleration: githubAcceleration,
@@ -1218,6 +1221,7 @@ class CloudRepository {
           )).copyWith(
             fileName: previous.fileName,
             relativePath: previous.relativePath,
+            folderBatchId: previous.folderBatchId,
           );
         },
         phase: previous.needsPreparation ? 'prepare' : 'refresh',

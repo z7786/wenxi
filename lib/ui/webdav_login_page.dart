@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import '../app_services.dart';
 import '../core/json.dart';
 import '../data/providers/webdav.dart';
+import '../data/providers/network_storage.dart';
+import '../domain/network_storage.dart';
+import '../domain/auth.dart';
 import '../domain/models.dart';
 import '../domain/webdav.dart';
 import 'app_switch.dart';
@@ -9,7 +12,13 @@ import 'cloud_login_layout.dart';
 import 'common.dart';
 
 class WebDavLoginPage extends StatefulWidget {
-  const WebDavLoginPage(this.services, {super.key, this.accountId});
+  const WebDavLoginPage(
+    this.services, {
+    super.key,
+    this.accountId,
+    this.platform = CloudPlatform.webdav,
+  });
+  final CloudPlatform platform;
   final AppServices services;
   final String? accountId;
   @override
@@ -19,44 +28,70 @@ class WebDavLoginPage extends StatefulWidget {
 class _WebDavLoginPageState extends State<WebDavLoginPage> {
   final _url = TextEditingController(),
       _username = TextEditingController(),
-      _password = TextEditingController();
+      _password = TextEditingController(),
+      _domain = TextEditingController();
   bool _remember = false,
       _visible = false,
       _working = false,
       _completed = false;
   String _error = '';
-  WebDavConnector get connector =>
-      widget.services.cloud.connector(CloudPlatform.webdav) as WebDavConnector;
+  CloudPlatform get platform => widget.platform;
+  CloudConnector get connector => widget.services.cloud.connector(platform);
+  bool get dav => platform == CloudPlatform.webdav;
+  Future<LoginResult> connect(Credential c, String secret) => dav
+      ? (connector as WebDavConnector).connect(c, secret)
+      : (connector as NetworkStorageConnector).connect(c, secret);
+  void finish(Credential c) {
+    if (dav) {
+      (connector as WebDavConnector).finishConnection(c, saved: _completed);
+    } else {
+      (connector as NetworkStorageConnector).finishConnection(
+        c,
+        saved: _completed,
+      );
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     final credential = widget.services.vault.credentialFor(
-      CloudPlatform.webdav,
+      platform,
       widget.accountId,
     );
-    final legacy = widget.services.store.data.obj('backupWebDav');
+    final legacy = dav
+        ? widget.services.store.data.obj('backupWebDav')
+        : <String, dynamic>{};
     _url.text = credential?.primary ?? legacy.str('url');
     _username.text = credential?.field('username') ?? legacy.str('username');
+    _domain.text = credential?.field('domain') ?? '';
     _remember = credential?.field('rememberPassword') == 'true';
     if (_remember) _password.text = credential!.field('password');
   }
 
   @override
   void dispose() {
-    if (!_completed) widget.services.login.invalidate(CloudPlatform.webdav);
+    if (!_completed) widget.services.login.invalidate(platform);
     _url.dispose();
     _username.dispose();
     _password.dispose();
+    _domain.dispose();
     super.dispose();
   }
 
-  Credential _candidate() => WebDavLocation.credential(
-    url: _url.text,
-    username: _username.text,
-    password: _password.text,
-    rememberPassword: _remember,
-  );
+  Credential _candidate() => dav
+      ? WebDavLocation.credential(
+          url: _url.text,
+          username: _username.text,
+          password: _password.text,
+          rememberPassword: _remember,
+        )
+      : NetworkStorageLocation(_url.text, platform).credential(
+          username: _username.text,
+          password: _password.text,
+          domain: _domain.text,
+          remember: _remember,
+        );
 
   Future<void> _connect() async {
     if (_working) return;
@@ -71,8 +106,8 @@ class _WebDavLoginPageState extends State<WebDavLoginPage> {
       final credentials = candidate;
       final secret = _password.text;
       await widget.services.login.submit(
-        CloudPlatform.webdav,
-        (_) => connector.connect(credentials, secret),
+        platform,
+        (_) => connect(credentials, secret),
         accountId: widget.accountId,
       );
       _completed = true;
@@ -81,7 +116,7 @@ class _WebDavLoginPageState extends State<WebDavLoginPage> {
       if (mounted) setState(() => _error = errorText(error));
     } finally {
       if (candidate != null) {
-        connector.finishConnection(candidate, saved: _completed);
+        finish(candidate);
       }
       if (mounted) setState(() => _working = false);
     }
@@ -98,11 +133,15 @@ class _WebDavLoginPageState extends State<WebDavLoginPage> {
       final candidate = _candidate();
       final secret = _password.text;
       final passed = await busy(context, () async {
-        await connector.client.test(
-          WebDavLocation(candidate.primary),
-          username: candidate.field('username'),
-          password: secret,
-        );
+        if (dav) {
+          await (connector as WebDavConnector).client.test(
+            WebDavLocation(candidate.primary),
+            username: candidate.field('username'),
+            password: secret,
+          );
+        } else {
+          await (connector as NetworkStorageConnector).test(candidate, secret);
+        }
         return true;
       }, label: '正在测试目录读写与删除…');
       if (passed == true && mounted) message(context, '目录读写、回读和删除测试通过');
@@ -115,9 +154,9 @@ class _WebDavLoginPageState extends State<WebDavLoginPage> {
 
   @override
   Widget build(BuildContext context) => PageFrame(
-    title: 'WebDAV 连接',
+    title: '${platform.shortName} 连接',
     child: CloudLoginLayout(
-      platform: CloudPlatform.webdav,
+      platform: platform,
       method: '服务器连接',
       subtitle: '浏览文件，也可用来备份与恢复',
       children: [
@@ -128,9 +167,13 @@ class _WebDavLoginPageState extends State<WebDavLoginPage> {
           keyboardType: TextInputType.url,
           autocorrect: false,
           textInputAction: TextInputAction.next,
-          decoration: const InputDecoration(
-            labelText: 'WebDAV 目录地址',
-            hintText: 'https://example.com/dav/',
+          decoration: InputDecoration(
+            labelText: '${platform.shortName} 目录地址',
+            hintText: dav
+                ? 'https://example.com/dav/'
+                : platform == CloudPlatform.smb
+                ? 'smb://192.168.1.10/共享名/'
+                : 'ftp://192.168.1.10/',
           ),
         ),
         const SizedBox(height: 16),
@@ -156,7 +199,7 @@ class _WebDavLoginPageState extends State<WebDavLoginPage> {
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _connect(),
           decoration: InputDecoration(
-            labelText: 'WebDAV 登录密码',
+            labelText: '${platform.shortName} 登录密码',
             suffixIcon: IconButton(
               tooltip: _visible ? '隐藏登录密码' : '显示登录密码',
               onPressed: _working
@@ -170,6 +213,18 @@ class _WebDavLoginPageState extends State<WebDavLoginPage> {
             ),
           ),
         ),
+        if (platform == CloudPlatform.smb) ...[
+          const SizedBox(height: 16),
+          TextField(
+            controller: _domain,
+            enabled: !_working,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: '域（可选）',
+              helperText: '家庭 NAS 通常可留空；支持 SMB 2.0 / 2.1',
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         ListTile(
           contentPadding: EdgeInsets.zero,

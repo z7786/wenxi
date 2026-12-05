@@ -264,7 +264,7 @@ void main() {
           owner = tester
               .widget<GitHubLoginPage>(find.byType(GitHubLoginPage))
               .accountId;
-        } else if (provider == CloudPlatform.webdav) {
+        } else if (provider.isNetworkStorage) {
           owner = tester
               .widget<WebDavLoginPage>(find.byType(WebDavLoginPage))
               .accountId;

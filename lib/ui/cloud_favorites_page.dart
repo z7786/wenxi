@@ -3,6 +3,9 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../app_services.dart';
 import '../data/cloud_favorites.dart';
+import '../data/classified_backup.dart';
+import '../core/json.dart';
+import 'backup_account_picker.dart';
 import '../domain/models.dart';
 import 'app_popup_menu.dart';
 import 'app_context_menu.dart';
@@ -15,6 +18,47 @@ Future<void> openCloudFavorite(
   AppServices services,
   CloudFavorite favorite,
 ) async {
+  if (favorite.needsAccount) {
+    final repository = ClassifiedBackupRepository(services.store);
+    final item = repository.pending
+        .where(
+          (p) => p
+              .obj('categories')
+              .obj('favorites')
+              .list('cloudFavorites')
+              .any((f) => f.str('id') == favorite.id),
+        )
+        .firstOrNull;
+    if (item == null) {
+      message(context, '收藏状态已变化，请刷新后重试');
+      return;
+    }
+    final id = await pickBackupAccount(context, services, item);
+    if (id == null || !context.mounted) return;
+    final result = await busy(
+      context,
+      () => repository.bindPending(item, id),
+      cancellable: false,
+    );
+    if (result == null || !context.mounted) return;
+    final bound = services.favorites.all
+        .where(
+          (f) =>
+              !f.needsAccount &&
+              f.session.accountId == id &&
+              f.session.platform == favorite.session.platform &&
+              f.file.id == favorite.file.id &&
+              f.isShareLink == favorite.isShareLink &&
+              f.file.isDirectory == favorite.file.isDirectory &&
+              f.session.mode == favorite.session.mode &&
+              f.session.familyId == favorite.session.familyId &&
+              f.session.personalSpaceId == favorite.session.personalSpaceId &&
+              f.session.sourceLink?.url == favorite.session.sourceLink?.url,
+        )
+        .firstOrNull;
+    if (bound == null) return;
+    favorite = bound;
+  }
   final value = await busy(
     context,
     () => services.favorites.open(favorite),
@@ -490,7 +534,7 @@ class _CloudFavoritesPageState extends State<CloudFavoritesPage> {
                                     ],
                                   ),
                                   subtitle: Text(
-                                    '${favorite.session.platform.shortName}${account == null ? '' : ' · ${account.name}'}\n${favorite.location}',
+                                    '${favorite.session.platform.shortName}${favorite.needsAccount ? ' · 待关联账号' : ''}${account == null ? '' : ' · ${account.name}'}\n${favorite.location}',
                                     maxLines: 3,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -1067,6 +1111,7 @@ class _CloudFavoritesSummaryState extends State<CloudFavoritesSummary> {
         .where((a) => a.id == favorite.session.accountId)
         .firstOrNull;
     return '${favorite.session.platform.shortName}'
+        '${favorite.needsAccount ? ' · 待关联账号' : ''}'
         '${account == null ? '' : ' · ${account.name}'}'
         ' · ${favorite.isShareLink
             ? '分享链接 · ${favorite.session.sourceLink?.url ?? ''}'

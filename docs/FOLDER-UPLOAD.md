@@ -63,3 +63,5 @@ Android `LanFilesTest` covers SAF directory queries, unreadable children, empty
 folders, bounded reads, combined selection limits, and isolated upload readers.
 
 上传页“同时处理数”统一限制普通上传、文件夹内文件和跨盘传输的文件处理数，三类任务共用文件槽位。改大立即补充排队任务；调小保留已开始文件，后续按新上限排队。分片连接与哈希工作线程仍有独立限流。
+
+Android 文件上传优先直接读取系统文件选择器返回的文档。仍由选择器复制到应用缓存的单个文件，在上传完成并保存任务状态后清理；失败或暂停时保留供重试。引用同一缓存文件的其他任务完成或移除后才清理。

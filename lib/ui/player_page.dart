@@ -146,7 +146,7 @@ class _PlayerPageState extends State<PlayerPage>
       _pinchRotationDelta = 0;
   Offset _pinchInitialFocal = Offset.zero, _pinchInitialOffset = Offset.zero;
   Size _pinchViewport = Size.zero;
-  PlaybackPreferences? _pinchPreview;
+  PlaybackPreferences? _pinchPreview, _pinchOrigin;
   int? _pinchPreviewFrame;
   Timer? _pinchResetTimer;
   bool _pinchResetVisible = false, _pinchResetShown = false;
@@ -408,6 +408,7 @@ class _PlayerPageState extends State<PlayerPage>
               size: _nativeSubtitleSize,
               width: _nativeSubtitleWidth,
               height: _nativeSubtitleHeight,
+              textColor: controller.preferences.subtitleColor,
               backgroundColor: controller.preferences.subtitleBackgroundArgb,
               bottom: (_nativeSubtitleBottom / _nativeSubtitleHeight).clamp(
                 0,
@@ -1231,6 +1232,33 @@ class _PlayerPageState extends State<PlayerPage>
     }
     _surfaceTouches[event.pointer] = event.localPosition;
     if (_surfaceTouches.length < 2) return;
+    if (_surfaceTouches.length > 2) {
+      // System screenshot gestures own the whole sequence once a third finger
+      // arrives. Do not resume zoom when only two fingers remain.
+      _discardPinchPreview();
+      final origin = _pinchOrigin;
+      final restore = _pinching && _pinchGeneration == controller.generation;
+      _pinching = _pinchChanged = false;
+      _pinchOrigin = null;
+      _hidePinchReset(refresh: false);
+      _hudTimer?.cancel();
+      if (restore && origin != null) {
+        _run(
+          () => controller.updatePreferences(
+            controller.preferences.copyWith(
+              videoScale: origin.videoScale,
+              videoOffsetX: origin.videoOffsetX,
+              videoOffsetY: origin.videoOffsetY,
+              videoRotation: origin.videoRotation,
+            ),
+            save: false,
+          ),
+        );
+      }
+      setState(() => hud = '');
+      _clearTapSequence();
+      return;
+    }
     if (!_multiTouch) {
       // Finish any adjustment made before the second finger arrived, but never
       // commit its seek preview. The remainder of this touch sequence is zoom.
@@ -1251,19 +1279,13 @@ class _PlayerPageState extends State<PlayerPage>
         _pinchChanged = false;
         _pinchResetShown = false;
         _pinchGeneration = controller.generation;
+        _pinchOrigin = controller.preferences;
         _rebasePinch();
         _hudTimer?.cancel();
-        setState(() {
-          hud = '缩放  ${(_pinchInitialScale * 100).round()}%';
-        });
+        setState(() => hud = '');
       } else if (locked) {
         _showLock();
       }
-    } else if (_pinching) {
-      // Keep the last preview, then suspend all transforms while three fingers
-      // are down. Rebase the focal point and angle when two remain.
-      _flushPinchPreview();
-      _pinchInitialSpan = 0;
     }
     if (_multiTouch) _clearTapSequence();
   }
@@ -1512,7 +1534,8 @@ class _PlayerPageState extends State<PlayerPage>
     if (save) {
       _run(() => controller.updatePreferences(controller.preferences));
     }
-    if (refresh && mounted) {
+    _pinchOrigin = null;
+    if (save && refresh && mounted) {
       _showHud(_pinchHud(controller.preferences));
     } else {
       _hudTimer?.cancel();
@@ -2429,6 +2452,7 @@ class _PlayerPageState extends State<PlayerPage>
                   0,
                   .6,
                 ),
+                textColor: controller.preferences.subtitleColor,
                 backgroundColor: controller.preferences.subtitleBackgroundArgb,
               );
             }
@@ -3643,6 +3667,7 @@ class _PlayerPageState extends State<PlayerPage>
                             child: SubtitleCaption(
                               text: captions,
                               textKey: const Key('player-captions'),
+                              textColor: controller.preferences.subtitleColor,
                               size: pip
                                   ? 12
                                   : controller.preferences.subtitleSize,

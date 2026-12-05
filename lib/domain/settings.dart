@@ -102,6 +102,8 @@ class AppSettings {
   static const profiles = {
     'github': ('GitHub', 8),
     'webdav': ('WebDAV', 8),
+    'ftp': ('FTP', 2),
+    'smb': ('SMB', 2),
     'pikpak': ('PikPak网盘', 8),
     'feijipan': ('小飞机网盘', 8),
     'ctfile': ('城通网盘', 8),
@@ -127,6 +129,8 @@ class AppSettings {
       ? profile
       : switch (platform) {
           CloudPlatform.webdav => 'webdav',
+          CloudPlatform.ftp => 'ftp',
+          CloudPlatform.smb => 'smb',
           CloudPlatform.github => 'github',
           CloudPlatform.pikpak => 'pikpak',
           CloudPlatform.feijipan => 'feijipan',

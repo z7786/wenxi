@@ -7,6 +7,9 @@ import 'package:asterlink/data/backup.dart';
 import 'package:asterlink/data/backgrounds.dart';
 import 'package:asterlink/data/classified_backup.dart';
 import 'package:asterlink/data/cloud_favorites.dart';
+import 'package:asterlink/data/cloud_repository.dart';
+import 'package:asterlink/data/cleanup_outbox.dart';
+import 'support.dart';
 import 'package:asterlink/data/http.dart';
 import 'package:asterlink/data/state_store.dart';
 import 'package:asterlink/domain/models.dart';
@@ -462,7 +465,10 @@ void main() {
             .list('cloudFavorites'),
         hasLength(1),
       );
-      expect(target.data.list('cloudFavorites'), isEmpty);
+      expect(
+        target.data.list('cloudFavorites').single.boolean('needsAccount'),
+        isTrue,
+      );
       final reexport = await restore.create(
         categories: {BackupCategory.favorites},
       );
@@ -483,6 +489,57 @@ void main() {
         bindings: {'${CloudPlatform.quark.key}/$original': account},
       );
       expect(target.data.list('cloudFavorites'), hasLength(1));
+    },
+  );
+
+  test(
+    'pending favorites remain editable and deleted records never return when bound',
+    () async {
+      final source = StateStore.memory();
+      final original = await addAccount(source);
+      await source.put('cloudFavorites', [
+        favorite(original),
+        {
+          ...favorite(original),
+          'id': 'second',
+          'file': {...favorite(original).obj('file'), 'id': 'other'},
+        },
+      ]);
+      final bytes = await ClassifiedBackupRepository(
+        source,
+      ).create(categories: {BackupCategory.favorites});
+      final target = StateStore.memory();
+      final repo = ClassifiedBackupRepository(target);
+      final preview = await repo.preview(bytes, '');
+      await repo.restore(preview, categories: preview.categories);
+      final cloud = CloudRepository(
+        FakeHttp(),
+        Vault(target),
+        CleanupOutbox(target, FakeHttp()),
+      );
+      final favorites = CloudFavorites(target, cloud);
+      // Simulate a restore made by a previous version: only pending records exist.
+      await target.put('cloudFavorites', []);
+      expect(favorites.all, hasLength(2));
+      final stale = repo.pending.single;
+      final folder = await favorites.createFolder('保留');
+      await favorites.edit('old', name: '改名', folderId: folder);
+      await favorites.remove('second');
+      expect(favorites.all.single.name, '改名');
+      expect(
+        repo.pending.single
+            .obj('categories')
+            .obj('favorites')
+            .list('cloudFavorites'),
+        hasLength(1),
+      );
+      final account = await addAccount(target);
+      await repo.bindPending(stale, account);
+      expect(repo.pending, isEmpty);
+      expect(favorites.all, hasLength(1));
+      expect(favorites.all.single.needsAccount, isFalse);
+      expect(favorites.all.single.name, '改名');
+      expect(favorites.all.single.folderId, folder);
     },
   );
 

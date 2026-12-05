@@ -97,12 +97,14 @@ class DelegatingPlaybackBackend extends PlaybackBackend {
     required double height,
     required double bottom,
     int? backgroundColor,
+    int textColor = 0xffffff,
   }) => delegate.setSubtitlePresentation(
     size: size,
     width: width,
     height: height,
     bottom: bottom,
     backgroundColor: backgroundColor,
+    textColor: textColor,
   );
   @override
   Future<void> setConnections(int value) => delegate.setConnections(value);

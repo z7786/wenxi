@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import '../core/json.dart';
 import '../data/http.dart';
 import '../domain/uploads.dart';
@@ -10,12 +11,53 @@ import 'upload_folder.dart';
 
 /// Reopens mobile document sources without copying them into the cache.
 class UploadSources {
-  UploadSources({bool? android, bool? ios, MethodChannel? channel})
-    : android = android ?? Platform.isAndroid,
-      ios = ios ?? Platform.isIOS,
-      channel = channel ?? nativeChannel;
+  UploadSources({
+    bool? android,
+    bool? ios,
+    MethodChannel? channel,
+    Future<Directory> Function()? temporaryDirectory,
+  }) : android = android ?? Platform.isAndroid,
+       ios = ios ?? Platform.isIOS,
+       channel = channel ?? nativeChannel,
+       temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory;
   final bool android, ios;
   final MethodChannel channel;
+  final Future<Directory> Function() temporaryDirectory;
+
+  /// Android file_selector owns `cache/<UUID>/<filename>`. Never delete a user
+  /// source or a backup staging payload, and never follow symlinks outside cache.
+  Future<void> releasePickedFile(String path) async {
+    if (!android || path.isEmpty || !p.isAbsolute(path)) return;
+    final file = File(path), directory = File(path).parent;
+    if (!RegExp(
+      r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+      caseSensitive: false,
+    ).hasMatch(p.basename(directory.path))) {
+      return;
+    }
+    final cache = await temporaryDirectory();
+    if (!p.equals(
+      p.normalize(directory.parent.path),
+      p.normalize(cache.path),
+    )) {
+      return;
+    }
+    if (!await file.exists()) return;
+    final actualCache = await cache.resolveSymbolicLinks();
+    if (!p.equals(
+          await directory.resolveSymbolicLinks(),
+          p.join(actualCache, p.basename(directory.path)),
+        ) ||
+        !p.equals(
+          await file.resolveSymbolicLinks(),
+          p.join(actualCache, p.basename(directory.path), p.basename(path)),
+        )) {
+      return;
+    }
+    await file.delete();
+    // Other picker consumers may share the directory; only remove it if empty.
+    if (await directory.list().isEmpty) await directory.delete();
+  }
 
   Future<T?> _call<T>(String method, [Json? args]) async {
     try {

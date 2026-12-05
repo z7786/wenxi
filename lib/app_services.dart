@@ -31,6 +31,7 @@ import 'data/github_update_service.dart';
 import 'data/providers/uc.dart';
 import 'data/providers/github.dart';
 import 'data/providers/webdav.dart';
+import 'data/providers/network_storage.dart';
 import 'data/providers/baidu.dart';
 import 'data/providers/quark.dart';
 import 'data/providers/pan123.dart';
@@ -888,6 +889,15 @@ class AppServices extends ChangeNotifier {
   }
 
   void _changed() {
+    for (final platform in [CloudPlatform.ftp, CloudPlatform.smb]) {
+      final connector = cloud.connector(platform);
+      if (connector is NetworkStorageConnector) {
+        connector.retainSessions([
+          for (final profile in vault.profiles(platform))
+            vault.credentialFor(platform, profile.id)!,
+        ]);
+      }
+    }
     final dav = cloud.connector(CloudPlatform.webdav);
     if (dav is WebDavConnector) {
       dav.retainSessions([
@@ -985,7 +995,7 @@ class AppServices extends ChangeNotifier {
           accountErrors[platform] = e.message;
         } else {
           accountNeedsLogin.remove(platform);
-          accountErrors[platform] = platform == CloudPlatform.webdav
+          accountErrors[platform] = platform.isNetworkStorage
               ? '连接失败，点击重试'
               : '容量读取失败，点击重试';
         }
@@ -1250,6 +1260,10 @@ class AppServices extends ChangeNotifier {
     await downloads.close();
     final dav = cloud.connector(CloudPlatform.webdav);
     if (dav is WebDavConnector) await dav.close();
+    for (final platform in [CloudPlatform.ftp, CloudPlatform.smb]) {
+      final connector = cloud.connector(platform);
+      if (connector is NetworkStorageConnector) await connector.close();
+    }
     cleanups.progress.close();
     _closed = true;
     clipboard.dispose();

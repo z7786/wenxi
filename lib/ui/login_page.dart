@@ -170,7 +170,8 @@ class _LoginEntryPage extends StatelessWidget {
         final services = entry.services, platform = entry.platform;
         final owner = entry.owner;
         return switch (platform) {
-          CloudPlatform.webdav => WebDavLoginPage(services, accountId: owner),
+          CloudPlatform.webdav || CloudPlatform.ftp || CloudPlatform.smb =>
+            WebDavLoginPage(services, accountId: owner, platform: platform),
           CloudPlatform.github => GitHubLoginPage(services, accountId: owner),
           CloudPlatform.xunlei ||
           CloudPlatform.ctfile ||
@@ -384,7 +385,7 @@ Future<void> accountMenu(
                   leading: const Icon(CupertinoIcons.slider_horizontal_3),
                   title: const Text('账号配置'),
                   subtitle: Text(
-                    platform == CloudPlatform.webdav
+                    platform.isNetworkStorage
                         ? '查看服务器地址与用户名'
                         : '查看与复制 Cookie、Token 等登录信息',
                   ),
@@ -393,7 +394,7 @@ Future<void> accountMenu(
                 ListTile(
                   leading: const Icon(CupertinoIcons.arrow_clockwise),
                   title: Text(
-                    platform == CloudPlatform.webdav
+                    platform.isNetworkStorage
                         ? '检查连接'
                         : platform == CloudPlatform.github
                         ? '刷新账号信息'
@@ -417,7 +418,7 @@ Future<void> accountMenu(
                 ListTile(
                   leading: const Icon(CupertinoIcons.doc_on_clipboard),
                   title: Text(
-                    platform == CloudPlatform.webdav ? '编辑连接设置' : '手动填写登录信息',
+                    platform.isNetworkStorage ? '编辑连接设置' : '手动填写登录信息',
                   ),
                   onTap: () => Navigator.pop(context, 'manual'),
                 ),
@@ -491,8 +492,12 @@ Future<void> accountMenu(
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
-          builder: (_) => platform == CloudPlatform.webdav
-              ? WebDavLoginPage(services, accountId: accountId)
+          builder: (_) => platform.isNetworkStorage
+              ? WebDavLoginPage(
+                  services,
+                  accountId: accountId,
+                  platform: platform,
+                )
               : platform == CloudPlatform.github
               ? GitHubLoginPage(services, accountId: accountId)
               : ManualLoginPage(services, platform),

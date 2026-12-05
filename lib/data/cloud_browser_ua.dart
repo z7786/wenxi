@@ -24,6 +24,8 @@ class CloudBrowserUa {
     CloudPlatform.quark,
     CloudPlatform.github,
     CloudPlatform.webdav,
+    CloudPlatform.ftp,
+    CloudPlatform.smb,
     // These connectors already manage their own per-parse identities.
     CloudPlatform.feijipan,
   }.contains(platform);
