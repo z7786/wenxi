@@ -73,15 +73,16 @@ class NetworkStorageRelay {
     final scope = RequestScope();
     _NetworkFileAccess? file;
     try {
-      file = _files[request.uri.path.substring(1)];
+      final access = _files[request.uri.path.substring(1)];
       if (_closed ||
-          file == null ||
+          access == null ||
           request.uri.hasQuery ||
           !{'GET', 'HEAD'}.contains(request.method)) {
         request.response.statusCode = 404;
         return;
       }
-      file.requests.add(scope);
+      file = access;
+      access.requests.add(scope);
       unawaited(
         request.response.done.then<void>(
           (_) => scope.cancel(),
@@ -89,7 +90,7 @@ class NetworkStorageRelay {
         ),
       );
       await scope.run(() async {
-        final stat = await file!.stat();
+        final stat = await access.stat();
         final size = stat.size;
         var start = 0, end = size;
         final etag = '"${stat.size}-${Uri.encodeComponent(stat.modifiedAt)}"';
@@ -128,7 +129,7 @@ class NetworkStorageRelay {
         request.response.headers.contentType = ContentType.binary;
         request.response.contentLength = end - start;
         if (request.method == 'GET' && end > start) {
-          await file.read(
+          await access.read(
             start,
             end,
             (stream) => request.response.addStream(stream),
