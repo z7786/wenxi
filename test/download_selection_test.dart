@@ -108,6 +108,7 @@ void main() {
     bool missingFiles = false,
     bool blockedInspection = false,
     bool unfinishedSavedFile = false,
+    bool folderDownload = false,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -148,6 +149,14 @@ void main() {
               fileName: name,
               source: {'platform': 'Quark'},
               expectedSize: 4,
+              relativePath: !folderDownload || id == 'completed-b'
+                  ? ''
+                  : id == 'failed'
+                  ? '旅行回忆/附加资料'
+                  : '旅行回忆',
+              folderBatchId: folderDownload && id != 'completed-b'
+                  ? 'trip-batch'
+                  : '',
             ),
             createdAt: createdAt,
             status: status,
@@ -257,6 +266,79 @@ void main() {
     trail: const [('root', '全部文件'), ('season', '旅行回忆 · 第二季')],
     scrollOffset: 420,
   );
+
+  testWidgets('A folder shows combined progress and opens its own file list', (
+    tester,
+  ) async {
+    final (services, native, _) = await render(tester, folderDownload: true);
+    final folder = find.byKey(
+      const ValueKey<(String, Object)>(('download-folder', 'trip-batch')),
+    );
+    expect(folder, findsOneWidget);
+    expect(row('completed-b'), findsOneWidget);
+    expect(row('completed-a'), findsNothing);
+    expect(row('paused'), findsNothing);
+    expect(row('failed'), findsNothing);
+
+    await tester.tap(find.text('失败 1'));
+    await tester.pumpAndSettle();
+    expect(row('completed-b'), findsNothing);
+    expect(find.text('已完成 1/3 个文件 · 33% · 失败 1'), findsOneWidget);
+    await tester.tap(folder);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, '旅行回忆'), findsOneWidget);
+    expect(row('completed-a'), findsOneWidget);
+    expect(row('paused'), findsOneWidget);
+    expect(row('failed'), findsOneWidget);
+    expect(find.text('附加资料'), findsOneWidget);
+    expect(row('completed-b'), findsNothing);
+
+    await tester.tap(
+      find.byKey(const ValueKey('download-primary-action-paused')),
+    );
+    await waitFor(tester, () => native.writer);
+    expect(services.downloads.task('paused')!.active, isTrue);
+    expect(services.downloads.task('failed')!.status, DownloadStatus.failed);
+    await tester.tap(
+      find.byKey(const ValueKey('download-primary-action-paused')),
+    );
+    await waitFor(tester, () => !native.writer);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(folder, findsOneWidget);
+    expect(row('failed'), findsNothing);
+
+    await tester.longPress(folder);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(getCount()).data, '已选 1 项');
+    await tester.tap(action('delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('downloads-confirm-delete')));
+    await waitFor(tester, () => services.downloads.task('failed') == null);
+    expect(folder, findsNothing);
+    await tester.tap(find.text('全部'));
+    await tester.pumpAndSettle();
+    expect(folder, findsOneWidget);
+    expect(find.text('已完成 1/2 个文件 · 50%'), findsOneWidget);
+    expect(row('completed-b'), findsOneWidget);
+
+    await tester.tap(folder);
+    await tester.pumpAndSettle();
+    await select(tester, 'paused');
+    await tester.tap(find.byKey(const Key('downloads-select-all')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(getCount()).data, '已选 2 项');
+    await tester.tap(action('delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('downloads-confirm-delete')));
+    await waitFor(tester, () => services.downloads.tasks.length == 1);
+    expect(find.text('此文件夹暂无下载记录'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(folder, findsNothing);
+    expect(row('completed-b'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final exit in ['back', 'filter', 'tab', 'remove', 'batch']) {
     testWidgets(

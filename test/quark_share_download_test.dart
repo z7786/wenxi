@@ -462,7 +462,7 @@ void main() {
         isA<AccountLoginRequired>().having(
           (error) => error.message,
           'message',
-          contains('游客不支持超过50MB'),
+          contains('游客不支持该文件下载'),
         ),
       ),
     );
@@ -649,7 +649,7 @@ void main() {
         isA<AccountLoginRequired>().having(
           (error) => error.message,
           'message',
-          '夸克游客不支持超过50MB文件下载，请登录夸克网盘再试',
+          '夸克游客不支持该文件下载，请登录夸克网盘并重新解析分享链接再下载',
         ),
       ),
     );

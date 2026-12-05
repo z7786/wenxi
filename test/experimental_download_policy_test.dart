@@ -11,6 +11,18 @@ import 'support.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Quark new download API defaults on and preserves a saved choice', () {
+    expect(const AppSettings().quarkFastDownload, isTrue);
+    expect(AppSettings.fromJson({}).quarkFastDownload, isTrue);
+    final saved = AppSettings.fromJson(
+      {},
+    ).update({'quarkFastDownload': false}).toJson();
+    expect(AppSettings.fromJson(saved).quarkFastDownload, isFalse);
+    expect(
+      AppSettings.fromJson(saved).update({'theme': 'Dark'}).quarkFastDownload,
+      isFalse,
+    );
+  });
   test(
     'UC guest recovery setting migrates once and preserves an explicit choice',
     () {

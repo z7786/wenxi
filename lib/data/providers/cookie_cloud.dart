@@ -386,8 +386,8 @@ class CookieCloudConnector extends QuarkUcConnector {
       }
       throw AccountLoginRequired(
         quark
-            ? '夸克游客不支持超过50MB文件下载，请登录夸克网盘再试'
-            : '${platform.shortName}此文件不支持游客下载，请登录后重试',
+            ? '夸克游客不支持该文件下载，请登录夸克网盘并重新解析分享链接再下载'
+            : 'UC 此文件不支持游客下载，请登录UC网盘并重新解析分享链接再下载',
       );
     }
     if (!accountEnabled) {

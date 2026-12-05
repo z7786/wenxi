@@ -18,6 +18,7 @@ class QuarkConnector extends CookieCloudConnector {
     Duration taskDelay = const Duration(milliseconds: 750),
     int Function()? now,
     bool Function(bool authenticated)? directShareDownloadEnabled,
+    this.fastDownloadEnabled,
     QuarkTransferDevice? transferDevice,
   }) : super(
          CloudPlatform.quark,
@@ -41,6 +42,7 @@ class QuarkConnector extends CookieCloudConnector {
   }
 
   late final QuarkMobileTransfer _mobileTransfer;
+  final bool Function()? fastDownloadEnabled;
 
   @override
   Future<List<String>> saveSharedFiles(
@@ -90,6 +92,9 @@ class QuarkConnector extends CookieCloudConnector {
     String cookie, {
     bool forPlayback = false,
   }) async {
+    if (!forPlayback && !(fastDownloadEnabled?.call() ?? true)) {
+      return super.resolveFile(fid, name, cookie);
+    }
     final source = QuarkPlaybackSource(
       http,
       headers: () => headers(cookie),

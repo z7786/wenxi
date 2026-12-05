@@ -164,7 +164,10 @@ void main() {
         final store = StateStore.memory();
         final http = FakeHttp((request) {
           expect(request.uri.path, endsWith('/sharepage/detail'));
-          expect(request.uri.queryParameters['pdir_fid'], 'selected-folder');
+          expect(
+            request.uri.queryParameters['pdir_fid'],
+            startsWith('selected-folder'),
+          );
           return jsonResponse({
             'status': 200,
             'code': 0,
@@ -200,16 +203,28 @@ void main() {
             displayName: unescapeDisplayName(directoryName.$1),
             isDirectory: true,
           ),
+          CloudFile(
+            id: 'selected-folder-2',
+            name: directoryName.$1,
+            displayName: unescapeDisplayName(directoryName.$1),
+            isDirectory: true,
+          ),
         ]);
-        final (file, path) = collected.single;
+        expect(collected, hasLength(2));
+        final (file, path, folderBatchId) = collected.first;
+        expect(folderBatchId, isNotEmpty);
+        expect(collected.last.$2, path);
+        expect(collected.last.$3, isNotEmpty);
+        expect(collected.last.$3, isNot(folderBatchId));
         final plan = repository
             .planDownload(session, file)
-            .copyWith(relativePath: path);
+            .copyWith(relativePath: path, folderBatchId: folderBatchId);
         expect(plan.fileName, _displayEpisode);
         expect(plan.relativePath, directoryName.$2);
         final restored = DownloadSpec.fromJson(plan.toJson());
         expect(restored.fileName, _displayEpisode);
         expect(restored.relativePath, directoryName.$2);
+        expect(restored.folderBatchId, folderBatchId);
         final origin = DownloadOrigin.fromJson(restored.source!);
         expect(origin.file.name, _rawEpisode);
         expect(origin.file.displayName, _displayEpisode);

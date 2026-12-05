@@ -64,6 +64,7 @@ class CloudRepository {
     this.preparationRetries,
     this.retryWait,
     this.directShareDownloadEnabled,
+    bool Function()? quarkFastDownloadEnabled,
     QuarkTransferDevice? quarkTransferDevice,
     GitHubAcceleration Function()? githubAcceleration,
     ParserRuleHub? parserHub,
@@ -107,6 +108,7 @@ class CloudRepository {
       CloudPlatform.quark: QuarkConnector(
         http,
         transferDevice: quarkTransferDevice,
+        fastDownloadEnabled: quarkFastDownloadEnabled,
         store: vault,
         stageCleanup: _stageCleanup,
         directShareDownloadEnabled: directShareDownloadEnabled == null
@@ -1355,14 +1357,19 @@ class CloudRepository {
     return (session: session, file: fresh!, siblings: files);
   }
 
-  Future<List<(CloudFile, String)>> collect(
+  Future<List<(CloudFile, String, String)>> collect(
     BrowseSession session,
     List<CloudFile> selected,
   ) async {
     ensureAvailable(session.platform);
-    final result = <(CloudFile, String)>[], visited = <String>{};
+    final result = <(CloudFile, String, String)>[], visited = <String>{};
     final watch = Stopwatch()..start();
-    Future<void> walk(CloudFile file, String relative, int depth) async {
+    Future<void> walk(
+      CloudFile file,
+      String relative,
+      int depth,
+      String folderBatchId,
+    ) async {
       RequestScope.checkpoint();
       require(depth <= 32 && result.length < 10000, '目录层级或文件数量过多，请分批下载');
       require(
@@ -1370,7 +1377,7 @@ class CloudRepository {
         '请先进入代码目录或发布附件列表再选择下载，也可下载仓库源码 ZIP',
       );
       if (!file.isDirectory) {
-        result.add((file, relative));
+        result.add((file, relative, folderBatchId));
         if (result.length % 128 == 0) await RequestScope.wait(Duration.zero);
         return;
       }
@@ -1379,12 +1386,12 @@ class CloudRepository {
       final directory = safeFileName(file.displayName);
       final next = relative.isEmpty ? directory : '$relative/$directory';
       for (final child in await list(session, id)) {
-        await walk(child, next, depth + 1);
+        await walk(child, next, depth + 1, folderBatchId);
       }
     }
 
     for (final file in selected) {
-      await walk(file, '', 0);
+      await walk(file, '', 0, file.isDirectory ? newId() : '');
     }
     DiagnosticLog.event(
       'download.files_collected',

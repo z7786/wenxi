@@ -41,6 +41,7 @@ class ExperimentalFeaturesPage extends StatelessWidget {
     required String guestSetting,
     required bool guestEnabled,
     bool guestDefaultOn = false,
+    List<Widget> extraToggles = const [],
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -58,14 +59,19 @@ class ExperimentalFeaturesPage extends StatelessWidget {
           side: BorderSide(color: border(context), width: .7),
         ),
         clipBehavior: Clip.antiAlias,
-        child: _toggle(
-          context,
-          setting: guestSetting,
-          title: '游客下载',
-          description: guestDefaultOn
-              ? '$guestDescription已登录时优先使用账号解析下载。此开关默认开启，账号下载失败后允许尝试游客下载；关闭后仅使用账号下载。未登录时仍自动使用游客下载。'
-              : '$guestDescription未登录对应网盘时自动使用；登录后开启此项才会优先尝试游客下载。',
-          value: guestEnabled,
+        child: Column(
+          children: [
+            ...extraToggles,
+            _toggle(
+              context,
+              setting: guestSetting,
+              title: '游客下载',
+              description: guestDefaultOn
+                  ? '$guestDescription已登录时优先使用账号解析下载。此开关默认开启，账号下载失败后允许尝试游客下载；关闭后仅使用账号下载。未登录时仍自动使用游客下载。'
+                  : '$guestDescription未登录对应网盘时自动使用；登录后开启此项才会优先尝试游客下载。',
+              value: guestEnabled,
+            ),
+          ],
         ),
       ),
     ],
@@ -89,6 +95,15 @@ class ExperimentalFeaturesPage extends StatelessWidget {
                 guestDescription: '单个文件不能超过 50 MB。',
                 guestSetting: 'quarkGuestDirectDownload',
                 guestEnabled: settings.quarkGuestDirectDownload,
+                extraToggles: [
+                  _toggle(
+                    context,
+                    setting: 'quarkFastDownload',
+                    title: '夸克下载新接口',
+                    description: '开启后自动调用新接口下载，随时可能和谐，如果下载失败可以尝试关闭。',
+                    value: settings.quarkFastDownload,
+                  ),
+                ],
               ),
               const SizedBox(height: 24),
               _cloud(

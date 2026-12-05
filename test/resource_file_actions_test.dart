@@ -536,6 +536,7 @@ void main() {
         ResourceFileActions.owns(services.downloads.tasks.single.spec),
         isTrue,
       );
+      expect(services.downloads.tasks.single.spec.folderBatchId, isEmpty);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Folder操作'));
       await tester.pumpAndSettle();
@@ -553,6 +554,7 @@ void main() {
       );
       expect(ResourceFileActions.owns(directoryTask.spec), isFalse);
       expect(directoryTask.spec.relativePath, 'Folder');
+      expect(directoryTask.spec.folderBatchId, isNotEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

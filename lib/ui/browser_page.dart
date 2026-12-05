@@ -1046,22 +1046,27 @@ class _BrowserPageState extends State<BrowserPage> {
       _checkAccount();
       if (collected.isEmpty) return 0;
       final specs = <DownloadSpec>[];
-      for (final item in collected) {
+      for (final (file, relativePath, folderBatchId) in collected) {
         if (specs.isNotEmpty && specs.length % 128 == 0) {
           await RequestScope.wait(Duration.zero);
           _checkAccount();
         }
         final pool = widget.poolPreview;
         final spec =
-            pool != null && pool.appliesToFileActions && item.$2.isEmpty
+            pool != null && pool.appliesToFileActions && relativePath.isEmpty
             ? ResourceFileActions.planDownload(
                 pool,
                 session,
-                item.$1,
-                parentId: _trailFor(item.$1).last.$1,
+                file,
+                parentId: _trailFor(file).last.$1,
               )
-            : widget.services.cloud.planDownload(session, item.$1);
-        specs.add(spec.copyWith(relativePath: item.$2));
+            : widget.services.cloud.planDownload(session, file);
+        specs.add(
+          spec.copyWith(
+            relativePath: relativePath,
+            folderBatchId: folderBatchId,
+          ),
+        );
       }
       final ids = await widget.services.downloads.enqueueAll(
         specs,

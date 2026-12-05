@@ -496,6 +496,7 @@ class DownloadSpec {
     required this.url,
     required this.fileName,
     this.relativePath = '',
+    this.folderBatchId = '',
     this.headers = const {},
     this.expectedSize = 0,
     this.checksumType,
@@ -509,7 +510,7 @@ class DownloadSpec {
     this.networkPolicy,
     this.maxPlaybackConnections,
   });
-  final String url, fileName, relativePath;
+  final String url, fileName, relativePath, folderBatchId;
   final Map<String, String> headers;
   final int expectedSize;
   final String? checksumType, checksumValue, profile;
@@ -531,6 +532,7 @@ class DownloadSpec {
     String? url,
     Map<String, String>? headers,
     String? relativePath,
+    String? folderBatchId,
     Json? source,
     String? fileName,
     DownloadCleanup? cleanup,
@@ -541,6 +543,7 @@ class DownloadSpec {
     url: url ?? this.url,
     fileName: fileName ?? this.fileName,
     relativePath: relativePath ?? this.relativePath,
+    folderBatchId: folderBatchId ?? this.folderBatchId,
     headers: headers ?? this.headers,
     expectedSize: expectedSize,
     checksumType: checksumType,
@@ -558,6 +561,7 @@ class DownloadSpec {
     'url': url,
     'fileName': fileName,
     'relativePath': relativePath,
+    if (folderBatchId.isNotEmpty) 'folderBatchId': folderBatchId,
     'headers': headers,
     'expectedSize': expectedSize,
     'checksumType': checksumType,
@@ -576,6 +580,7 @@ class DownloadSpec {
     url: j.str('url'),
     fileName: j.str('fileName'),
     relativePath: j.str('relativePath'),
+    folderBatchId: j.str('folderBatchId'),
     headers: strings(j['headers']),
     expectedSize: j.integer('expectedSize'),
     checksumType: j['checksumType']?.toString(),

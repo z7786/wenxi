@@ -208,6 +208,7 @@ class AppServices extends ChangeNotifier {
       checkAccess: control.checkCloud,
       preparationRetries: () => settings.retries,
       githubAcceleration: () => settings.githubAcceleration,
+      quarkFastDownloadEnabled: () => settings.quarkFastDownload,
       directShareDownloadEnabled: (platform, authenticated) {
         final current = settings;
         return switch ((platform, authenticated)) {

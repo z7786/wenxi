@@ -57,6 +57,7 @@ class AppSettings {
     this.browserDisplays = const {},
     this.clipboardRecognition = true,
     this.quarkGuestDirectDownload = false,
+    this.quarkFastDownload = true,
     this.ucGuestDirectDownload = true,
     this.hideGuestDownloadNotice = false,
     this.hideBaiduDownloadNotice = false,
@@ -92,6 +93,7 @@ class AppSettings {
       BrowserDisplaySettings(view: browserView);
   final bool clipboardRecognition;
   final bool quarkGuestDirectDownload;
+  final bool quarkFastDownload;
   final bool ucGuestDirectDownload;
   final bool hideGuestDownloadNotice;
   final bool hideBaiduDownloadNotice;
@@ -191,6 +193,7 @@ class AppSettings {
     },
     'clipboardRecognition': clipboardRecognition,
     'quarkGuestDirectDownload': quarkGuestDirectDownload,
+    'quarkFastDownload': quarkFastDownload,
     'ucGuestDirectDownload': ucGuestDirectDownload,
     'ucGuestDownloadPolicy': 1,
     'hideGuestDownloadNotice': hideGuestDownloadNotice,
@@ -252,6 +255,7 @@ class AppSettings {
     },
     clipboardRecognition: j.boolean('clipboardRecognition', true),
     quarkGuestDirectDownload: j.boolean('quarkGuestDirectDownload', false),
+    quarkFastDownload: j.boolean('quarkFastDownload', true),
     // Enable the new default once for legacy settings; subsequent explicit
     // choices keep their value, including disabling it after this upgrade.
     ucGuestDirectDownload: j.integer('ucGuestDownloadPolicy') >= 1

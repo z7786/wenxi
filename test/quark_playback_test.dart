@@ -983,6 +983,61 @@ void main() {
     },
   );
 
+  for (final session in [_personal, _share]) {
+    test(
+      '${session.mode.name} download refresh follows the current new API setting',
+      () async {
+        final directory = Directory.systemTemp.createTempSync(
+          'asterlink-quark-download-setting-',
+        );
+        final services = AppServices(
+          controlEnabled: false,
+          store: f.store,
+          dataDirectory: directory,
+          cacheDirectory: Directory('${directory.path}/cache'),
+          transport: FakeNative(),
+          files: FakeFiles(directory),
+          http: f.http,
+          platformFeatures: false,
+        );
+        addTearDown(() async {
+          await services.close();
+          directory.deleteSync(recursive: true);
+        });
+
+        final original = await services.cloud.prepare(session, _file);
+        expect(original.headers['User-Agent'], QuarkPlaybackSource.downloadUa);
+        expect(f.calls('/acquire_dl_token'), hasLength(1));
+
+        await services.updateSettings({'quarkFastDownload': false});
+        f.http.calls.clear();
+        final refreshed = await services.cloud.refresh(original);
+        expect(f.calls('/conv/list'), isEmpty);
+        expect(f.calls('/batch_send'), isEmpty);
+        expect(f.calls('/acquire_dl_token'), isEmpty);
+        final download = f.calls('/file/download').single;
+        final saved = session.mode == BrowseMode.share;
+        expect(download.json.keys, ['fids']);
+        expect(download.json['fids'], [
+          saved ? startsWith('saved-video-1') : _file.id,
+        ]);
+        expect(refreshed.url, contains('media.example'));
+        expect(refreshed.headers['User-Agent'], QuarkConnector.cloudUa);
+        expect(refreshed.cleanup != null, saved);
+
+        f.http.calls.clear();
+        await services.cloud.preparePlayback(session, _file);
+        expect(f.calls('/acquire_dl_token'), hasLength(1));
+
+        await services.updateSettings({'quarkFastDownload': true});
+        f.http.calls.clear();
+        final enabled = await services.cloud.refresh(refreshed);
+        expect(enabled.headers['User-Agent'], QuarkPlaybackSource.downloadUa);
+        expect(f.calls('/acquire_dl_token'), hasLength(1));
+      },
+    );
+  }
+
   for (final stage in [
     '/conv/list',
     '/msg/list',
