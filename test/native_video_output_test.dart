@@ -262,7 +262,9 @@ void main() {
               height: 1080,
               bottom: .1,
             );
-            expect(native.properties, hasLength(9));
+            expect(native.properties, hasLength(11));
+            expect(native.properties, contains(('sub-color', '#FFffffff')));
+            expect(native.properties, contains(('sub-ass-style-overrides', '')));
             native.properties.clear();
             await backend.setSubtitlePresentation(
               size: 22,

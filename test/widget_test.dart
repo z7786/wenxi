@@ -260,8 +260,8 @@ void main() {
         expect(find.text('GitHub 登录'), findsOneWidget);
         expect(find.byKey(const Key('github-token')), findsOneWidget);
         expect(find.byType(WebLoginPage), findsNothing);
-      } else if (platform == CloudPlatform.webdav) {
-        expect(find.text('WebDAV 连接'), findsOneWidget);
+      } else if (platform.isNetworkStorage) {
+        expect(find.text('${platform.shortName} 连接'), findsOneWidget);
         expect(find.byKey(const Key('webdav-url')), findsOneWidget);
         expect(find.byKey(const Key('webdav-password')), findsOneWidget);
         expect(find.byType(WebLoginPage), findsNothing);

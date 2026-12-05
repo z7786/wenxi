@@ -311,8 +311,7 @@ void main() {
     final imageContext = tester.element(find.byType(Scaffold).first);
     await tester.runAsync(() async {
       for (final platform in CloudPlatform.values) {
-        // WebDAV uses a themed Icon instead of an image asset.
-        if (platform == CloudPlatform.webdav) continue;
+        if (platform.isNetworkStorage) continue;
         final icon = platform.icon;
         await precacheImage(
           AssetImage('assets/icons/$icon.${icon == '123' ? 'webp' : 'png'}'),
