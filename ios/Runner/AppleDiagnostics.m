@@ -127,7 +127,7 @@
         NSString *trace = [PLCrashReportTextFormatter stringValueForCrashReport:report withTextFormat:PLCrashReportTextFormatiOS];
         NSDictionary *content = @{@"time": @([report.systemInfo.timestamp timeIntervalSince1970] * 1000),
             @"event": @"ios.native_crash", @"level": @"fatal", @"trace": [self safeTrace:trace ?: @""],
-            @"source": @"PLCrashReporter-1.12.2"};
+            @"source": @"PLCrashReporter-1.12.0"};
         NSData *encoded = [NSJSONSerialization dataWithJSONObject:content options:0 error:nil];
         NSString *target = [_archive stringByAppendingPathComponent:
             [NSString stringWithFormat:@"crash-%@.json", [name substringFromIndex:8].stringByDeletingPathExtension]];
