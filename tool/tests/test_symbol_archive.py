@@ -15,7 +15,7 @@ class SymbolArchiveTests(unittest.TestCase):
     def test_matching_symbols_and_binary_hashes_are_separate_from_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'pubspec.yaml').write_text('version: 2.6.0+260\n')
+            (root / 'pubspec.yaml').write_text('description: 星链客户端\nversion: 2.6.0+260\n', encoding='utf-8')
             runtime = root / 'build/windows/x64/runner/Release'
             runtime.mkdir(parents=True)
             (runtime / 'asterlink.exe').write_bytes(b'binary')

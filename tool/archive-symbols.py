@@ -24,7 +24,7 @@ def archive(root, platform, architecture=None):
         raise ValueError('Unsupported symbol target')
     if platform != 'windows' and architecture != 'arm64':
         raise ValueError('Mobile release symbols must use arm64')
-    match = re.search(r'^version:\s*(\d+\.\d+\.\d+\+\d+)\s*$', (root / 'pubspec.yaml').read_text(), re.M)
+    match = re.search(r'^version:\s*(\d+\.\d+\.\d+\+\d+)\s*$', (root / 'pubspec.yaml').read_text(encoding='utf-8'), re.M)
     if not match:
         raise ValueError('Invalid application version')
     version = match.group(1)

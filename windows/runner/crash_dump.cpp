@@ -7,12 +7,21 @@
 namespace {
 constexpr uint32_t kMagic = 0x41535443;
 constexpr ULONG64 kMaxBytes = 16 * 1024 * 1024;
+#ifdef _MSC_VER
+#pragma warning(push)
+// Windows CONTEXT requires alignment padding. Both processes use this native
+// layout; packing it would misalign the exception context.
+#pragma warning(disable : 4324)
+#endif
 struct CrashState {
   uint32_t magic;
   DWORD pid, thread;
   EXCEPTION_RECORD exception;
   CONTEXT context;
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 struct DumpOutput { HANDLE file; ULONGLONG started; };
 BOOL CALLBACK BoundDump(void* context, PMINIDUMP_CALLBACK_INPUT input,
                         PMINIDUMP_CALLBACK_OUTPUT output) {
