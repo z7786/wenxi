@@ -30,7 +30,7 @@ def stage(root, platform, installer=None, architecture='x64'):
         shutil.copy2(source, destination)
     else:
         runtime = root / ('build/windows/' + architecture + '/runner/Release')
-        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
+        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'asterlink_crash_helper.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
             if not (runtime / name).is_file():
                 raise ValueError('Windows runtime is incomplete')
         if architecture == 'x64':

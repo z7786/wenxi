@@ -32,6 +32,9 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
     disposePixelBuffer()
     disposeMPV()
     OpenGLESHelpers.deleteTextureCache(textureCache)
+    // Resource deletion above can enqueue GPU commands too. Complete them
+    // before a lifecycle transition returns control to UIKit.
+    finishRendering()
 
     // Deleting the context may cause potential RAM or VRAM memory leaks, as it
     // is used in the `deinit` method of the `TextureGLESContext`.
@@ -89,8 +92,8 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
       renderContext,
       { (ctx) in
         let that = unsafeBitCast(ctx, to: TextureHW.self)
-        DispatchQueue.main.async {
-          that.updateCallback()
+        DispatchQueue.main.async { [weak that] in
+          that?.updateCallback()
         }
       },
       UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
@@ -181,6 +184,12 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
     glFlush()
 
     textureContexts.pushAsReady(textureContext!)
+  }
+
+  public func finishRendering() {
+    EAGLContext.setCurrent(context)
+    glFinish()
+    EAGLContext.setCurrent(nil)
   }
 
   static private func getProcAddress(

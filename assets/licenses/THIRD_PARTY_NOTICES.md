@@ -146,3 +146,10 @@ PikPak 图标裁切自 OpenList 文档中的官方页面截图：https://github.
 FTP 使用 ftpconnect 2.0.10（MIT，Copyright 2020 Salim Lachdhaf），来源 https://pub.dev/packages/ftpconnect/versions/2.0.10 ，上游 https://github.com/salim-lachdhaf/dartFTP 。完整许可位于 assets/licenses/ftpconnect-LICENSE.txt 与 vendor_plugins/ftpconnect/LICENSE。
 
 SMB 使用 smb_connect 0.0.9（Apache-2.0），来源 https://pub.dev/packages/smb_connect/versions/0.0.9 ，上游 https://github.com/vadia/smb_connect 。完整许可位于 assets/licenses/smb_connect-LICENSE.txt 与 vendor_plugins/smb_connect/LICENSE。两者的修改源码随仓库分发，修改说明见各目录 ASTERLINK_PATCHES.md。
+
+
+## 本地原生崩溃采集
+
+Android 使用 iqiyi/xCrash 3.1.0，固定提交 `16dff882f9967f58e9415808456492fcf8cb20bf`，来源 https://github.com/iqiyi/xCrash 。MIT 及内含组件许可完整保留在 xCrash-LICENSE.txt 与 vendor_plugins/xcrash/LICENSE；本地修改见 vendor_plugins/xcrash/ASTERLINK_PATCHES.md。仅本地捕获，不接入上传服务。
+
+iOS 使用 microsoft/PLCrashReporter 1.12.2，来源 https://github.com/microsoft/plcrashreporter/tree/1.12.2 。MIT 及内含组件许可见 PLCrashReporter-LICENSE.txt；未修改上游实现，自有桥接和保留策略位于 ios/Runner/AppleDiagnostics.m。

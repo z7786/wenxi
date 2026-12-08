@@ -28,6 +28,9 @@ class DiagnosticRecorderTest {
         root = File(context.noBackupFilesDir, "diagnostics_native")
         root.mkdirs()
         root.listFiles()?.forEach { if (it.isFile) it.delete() }
+        for (name in listOf("diagnostics_ndk", "diagnostics_ndk_pending")) {
+            File(context.noBackupFilesDir, name).deleteRecursively()
+        }
         recorder = DiagnosticRecorder(context)
     }
 
@@ -163,6 +166,65 @@ class DiagnosticRecorderTest {
         assertTrue(recorder.memorySnapshot().isEmpty())
     }
 
+    @Test fun ndkBacktraceKeepsOffsetsSymbolsAndBuildIdsWithoutPrivatePaths() {
+        val clean = NativeCrashRecorder.safeBacktrace("    #00 pc 000123ab /data/app/private-install/lib/arm64/libmpv.so (decode+12) (BuildId: aabbcc)\nsecret message token=private")
+        assertEquals("#00 pc 000123ab libmpv.so (decode+12) (BuildId: aabbcc)", clean)
+    }
+
+    @Test fun pendingNdkReportIsReducedAndSurvivesANewRecorder() {
+        val native = NativeCrashRecorder(context)
+        native.setEnabled(true)
+        val pending = File(context.noBackupFilesDir, "diagnostics_ndk_pending").apply { mkdirs() }
+        val raw = File(pending, "tombstone_00001700000000000000_2.6.0__fixture.native.xcrash")
+        raw.writeText("""
+            *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+            App version: '2.6.0'
+            signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0
+
+            backtrace:
+                #00 pc 1234 /data/app/private-install/libmpv.so (decode+12)
+
+            build id:
+                /data/app/private-install/libmpv.so (BuildId: aabbcc) (FileSize: 1234)
+
+            memory near x0:
+            private-memory token=private-value
+
+        """.trimIndent() + "\n")
+        native.recover()
+        assertFalse(raw.exists())
+        val report = JSONObject(NativeCrashRecorder(context).reports().single().getValue("content"))
+        assertTrue(report.getString("trace").contains("libmpv.so (decode+12)"))
+        assertTrue(report.getString("signal").contains("SIGSEGV"))
+        assertEquals("aabbcc", report.getJSONArray("buildIds").getJSONObject(0).getString("buildId"))
+        assertFalse(report.toString().contains("private-"))
+        native.clear()
+        assertTrue(native.reports().isEmpty())
+    }
+
+    @Test @Config(sdk = [33]) fun archivedSystemExitSurvivesRestartAndIsNotDuplicated() {
+        val activity = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val shadow = Shadows.shadowOf(activity)
+        val stamp = System.currentTimeMillis() - 5000
+        val exit = ReflectionHelpers.newInstance(ApplicationExitInfo::class.java)
+        ReflectionHelpers.setField(exit, "mReason", ApplicationExitInfo.REASON_CRASH_NATIVE)
+        ReflectionHelpers.setField(exit, "mTimestamp", stamp)
+        ReflectionHelpers.setField(exit, "mProcessName", context.packageName)
+        shadow.addApplicationExitInfo(exit)
+        recorder.recoverSystemExits()
+        val archived = root.listFiles()!!.single { it.name.startsWith("exit-") }
+        val saved = archived.readText()
+        recorder.recoverSystemExits()
+        assertEquals(saved, archived.readText())
+        val reopened = DiagnosticRecorder(context)
+        // Snapshot must use its own persisted archive without querying Android.
+        assertEquals(1, JSONObject(reopened.snapshot()).getJSONArray("exits").length())
+        reopened.clear()
+        reopened.recoverSystemExits()
+        assertFalse(archived.exists())
+        assertEquals(0, JSONObject(reopened.snapshot()).getJSONArray("exits").length())
+    }
+
     @Test @Config(sdk = [30]) fun systemExitHistoryHonorsRetentionClearAndOptOut() {
         val activity = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val shadow = Shadows.shadowOf(activity)
@@ -179,6 +241,7 @@ class DiagnosticRecorderTest {
         add(ApplicationExitInfo.REASON_LOW_MEMORY, now - 5000)
         add(ApplicationExitInfo.REASON_CRASH_NATIVE, now - 4000)
         add(ApplicationExitInfo.REASON_ANR, now - 3000)
+        recorder.recoverSystemExits()
         val first = JSONObject(recorder.snapshot())
         assertTrue(first.getBoolean("exitHistorySupported"))
         assertEquals(3, first.getJSONArray("exits").length())
@@ -191,6 +254,7 @@ class DiagnosticRecorderTest {
         assertEquals(0, JSONObject(recorder.snapshot()).getJSONArray("exits").length())
         val later = DiagnosticRecorder(context) { now + 10000 }
         add(ApplicationExitInfo.REASON_CRASH, now + 1000)
+        later.recoverSystemExits()
         assertEquals(1, JSONObject(later.snapshot()).getJSONArray("exits").length())
         later.clear()
         assertEquals(0, JSONObject(later.snapshot()).getJSONArray("exits").length())

@@ -7,4 +7,9 @@
 public protocol ResizableTextureProtocol: NSObject, FlutterTexture {
   func resize(_ size: CGSize)
   func render(_ size: CGSize)
+  func finishRendering()
+}
+
+extension ResizableTextureProtocol {
+  public func finishRendering() {}
 }

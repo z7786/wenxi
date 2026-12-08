@@ -125,6 +125,7 @@ class PlaybackPreferences {
     this.volume = 100,
     this.autoNext = true,
     this.autoRotate = true,
+    this.backgroundPlayback = false,
     this.resume = true,
     this.subtitles = true,
     this.subtitleSize = 22,
@@ -170,6 +171,7 @@ class PlaybackPreferences {
                 ? 0
                 : subtitleBackgroundColor);
   final bool autoNext, autoRotate, resume, subtitles, hardwareAcceleration;
+  final bool backgroundPlayback;
   final bool decoderCompatibility;
   final bool automaticRenderQuality;
   final PlaybackFit fit;
@@ -282,6 +284,7 @@ class PlaybackPreferences {
       1,
     ),
     autoRotate: value.boolean('autoRotate', true),
+    backgroundPlayback: value.boolean('backgroundPlayback'),
     resume: value.boolean('resume', true),
     subtitles: value.boolean('subtitles', true),
     fit: PlaybackFit.values.firstWhere(
@@ -327,6 +330,7 @@ class PlaybackPreferences {
     'volume': volume,
     'autoNext': autoNext,
     'autoRotate': autoRotate,
+    'backgroundPlayback': backgroundPlayback,
     'resume': resume,
     'subtitles': subtitles,
     'subtitleSize': subtitleSize,
@@ -372,6 +376,7 @@ class PlaybackPreferences {
     double? subtitleBackgroundOpacity,
     bool? autoNext,
     bool? autoRotate,
+    bool? backgroundPlayback,
     bool? resume,
     bool? subtitles,
     PlaybackFit? fit,
@@ -413,6 +418,7 @@ class PlaybackPreferences {
         subtitleBackgroundOpacity ?? this.subtitleBackgroundOpacity,
     'autoNext': autoNext ?? this.autoNext,
     'autoRotate': autoRotate ?? this.autoRotate,
+    'backgroundPlayback': backgroundPlayback ?? this.backgroundPlayback,
     'resume': resume ?? this.resume,
     'subtitles': subtitles ?? this.subtitles,
     'fit': (fit ?? this.fit).name,

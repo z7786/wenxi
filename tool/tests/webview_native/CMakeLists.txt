@@ -34,10 +34,19 @@ add_test(NAME webview_permission COMMAND webview_permission_test)
 
 add_executable(native_diagnostics_test
   "${REPO}/tool/tests/native_diagnostics_test.cpp"
-  "${REPO}/windows/runner/native_diagnostics.cpp")
+  "${REPO}/windows/runner/native_diagnostics.cpp"
+  "${REPO}/windows/runner/crash_dump.cpp")
 target_compile_features(native_diagnostics_test PRIVATE cxx_std_17)
 target_compile_options(native_diagnostics_test PRIVATE /W4 /WX /wd4100 /EHsc /utf-8)
 target_compile_definitions(native_diagnostics_test PRIVATE NOMINMAX UNICODE _UNICODE)
 target_include_directories(native_diagnostics_test PRIVATE "${JSON_INCLUDE}")
-target_link_libraries(native_diagnostics_test PRIVATE wevtapi shell32 ole32)
+target_link_libraries(native_diagnostics_test PRIVATE wevtapi shell32 ole32 dbghelp)
 add_test(NAME native_diagnostics COMMAND native_diagnostics_test)
+add_executable(asterlink_crash_helper WIN32
+  "${REPO}/windows/runner/crash_helper_main.cpp"
+  "${REPO}/windows/runner/crash_dump.cpp")
+target_compile_features(asterlink_crash_helper PRIVATE cxx_std_17)
+target_compile_options(asterlink_crash_helper PRIVATE /W4 /WX /EHsc /utf-8)
+target_compile_definitions(asterlink_crash_helper PRIVATE NOMINMAX UNICODE _UNICODE)
+target_link_libraries(asterlink_crash_helper PRIVATE dbghelp shell32)
+add_dependencies(native_diagnostics_test asterlink_crash_helper)

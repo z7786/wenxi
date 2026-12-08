@@ -17,9 +17,14 @@ The player uses the existing media_kit backend; brightness, rotation, the idle
 timer and system volume are integrated. Output volume follows hardware button
 changes; if the current output cannot be controlled, the player keeps its
 existing volume fallback. Screenshots can be saved to Photos with permission.
-iOS does not expose picture in picture or independent player windows. Playback
-pauses when the app enters the background and can be resumed from its saved
-position in the player. Android and desktop picture in picture remain available.
+iOS does not expose picture in picture or independent player windows. The
+player's Background Playback switch (off by default) enables audio while the
+app is hidden or the screen is locked, with lock-screen transport controls.
+The video track and OpenGL output are suspended until the app becomes active.
+With the switch off, backgrounding pauses playback. Interruptions and removed
+audio routes pause without automatic resumption. Android and desktop picture
+in picture remain available. Native compilation and lock-screen playback must
+be checked on a Mac/iPhone; Dart lifecycle tests do not verify iOS GPU behavior.
 External playback supports
 installed Infuse and VLC through their URL schemes. Only directly accessible
 HTTP(S) links are handed off; videos requiring account headers or an app-local

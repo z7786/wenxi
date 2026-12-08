@@ -13,6 +13,78 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'Crash dump export is opt-in, bounded and included in the manifest',
+    () async {
+      final log = DiagnosticLog.open(null);
+      addTearDown(log.close);
+      var dumpCalls = 0;
+      final dump = Uint8List.fromList([...ascii.encode('MDMP'), 1, 2, 3]);
+      final bundle = DiagnosticBundle(
+        log,
+        snapshot: () => {},
+        nativeCall: (method, _) async {
+          if (method == 'diagnosticDumps') {
+            dumpCalls++;
+            return [
+              {'name': 'dump-123-456.dmp', 'bytes': dump},
+              {'name': '../escape.dmp', 'bytes': dump},
+            ];
+          }
+          return <String, Object>{};
+        },
+      );
+      final ordinary = ZipDecoder().decodeBytes(await bundle.build());
+      expect(dumpCalls, 0);
+      expect(ordinary.files.any((file) => file.name.endsWith('.dmp')), isFalse);
+      final included = ZipDecoder().decodeBytes(
+        await bundle.build(includeCrashDumps: true),
+      );
+      expect(dumpCalls, 1);
+      expect(
+        included.files
+            .singleWhere((file) => file.name == 'crash-dumps/dump-123-456.dmp')
+            .content,
+        dump,
+      );
+      expect(
+        included.files.any((file) => file.name.contains('escape')),
+        isFalse,
+      );
+      final manifest = utf8.decode(
+        included.files
+                .singleWhere((file) => file.name == 'manifest.json')
+                .content
+            as List<int>,
+      );
+      expect(manifest, contains('crash-dumps/dump-123-456.dmp'));
+    },
+  );
+
+  test(
+    'Failed optional crash dump retrieval retains the ordinary report',
+    () async {
+      final log = DiagnosticLog.open(null);
+      addTearDown(log.close);
+      final bundle = DiagnosticBundle(
+        log,
+        snapshot: () => {},
+        nativeCall: (method, _) async {
+          if (method == 'diagnosticDumps') throw StateError('unavailable');
+          return <String, Object>{};
+        },
+      );
+      final zip = ZipDecoder().decodeBytes(
+        await bundle.build(includeCrashDumps: true),
+      );
+      expect(zip.files.any((file) => file.name == 'summary.txt'), isTrue);
+      expect(
+        zip.files.any((file) => file.name == 'crash-dumps/status.txt'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
     'Clipboard and ZIP summaries include redacted native and web failures',
     () async {
       final now = DateTime.utc(2026, 9, 18, 2, 30);
@@ -101,6 +173,44 @@ void main() {
       expect(summary, contains('暂无保存的 Flutter 错误或警告'));
       expect(summary, isNot(contains('Java/Kotlin 崩溃')));
       expect(summary, isNot(contains('原生崩溃')));
+    },
+  );
+
+  test(
+    'Recovered native reports beyond the old eight-report limit remain visible',
+    () async {
+      final log = DiagnosticLog.open(null);
+      addTearDown(log.close);
+      final bundle = DiagnosticBundle(
+        log,
+        snapshot: () => {},
+        nativeCall: (method, _) async {
+          if (method != 'diagnosticSnapshot') return null;
+          return {
+            'nativeCaptureAvailable': false,
+            'exitRecoveryPending': true,
+            'reports': [
+              for (var i = 0; i < 9; i++)
+                {
+                  'content': jsonEncode({
+                    'time': i + 1,
+                    'event': 'android.native_crash',
+                    'signal': i == 8 ? '11 (SIGSEGV)' : '',
+                  }),
+                },
+            ],
+          };
+        },
+      );
+      final summary = await bundle.summary();
+      expect(summary, contains('SIGSEGV'));
+      expect(summary, contains('仍在后台恢复'));
+      expect(summary, contains('原生崩溃采集当前不可用'));
+      final zip = ZipDecoder().decodeBytes(await bundle.build());
+      expect(
+        zip.files.any((file) => file.name == 'native/error-8.json'),
+        isTrue,
+      );
     },
   );
 

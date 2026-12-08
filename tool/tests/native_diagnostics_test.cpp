@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <dbghelp.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -6,6 +7,7 @@
 #include <thread>
 #include <nlohmann/json.hpp>
 #include "../../windows/runner/native_diagnostics.h"
+#include "../../windows/runner/crash_dump.h"
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -18,10 +20,10 @@ void check(bool value, const char* message) {
   ++checks;
   if (!value) { std::cerr << message << std::endl; std::exit(1); }
 }
-DWORD child(const fs::path& directory, const wchar_t* mode) {
+DWORD child(const fs::path& directory, const wchar_t* mode, const fs::path& binary = {}) {
   wchar_t executable[32768]{};
   GetModuleFileNameW(nullptr, executable, 32768);
-  std::wstring command = L"\"" + std::wstring(executable) + L"\" --child \"" + directory.wstring() + L"\" " + mode;
+  std::wstring command = L"\"" + (binary.empty() ? std::wstring(executable) : binary.wstring()) + L"\" --child \"" + directory.wstring() + L"\" " + mode;
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
@@ -46,10 +48,30 @@ std::string read(const fs::path& path) {
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 int wmain(int argc, wchar_t** argv) {
+  const int helper = CrashDump::RunHelper(argc, argv);
+  if (helper >= 0) return helper;
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
   auto& recorder = NativeDiagnostics::Instance();
   if (argc == 4) {
     check(recorder.Initialize(argv[2]), "Native diagnostics failed to initialize");
+    if (std::wstring(argv[3]) == L"missing-helper") {
+      check(!recorder.Snapshot().dump_available, "Missing helper was reported as available");
+    }
+    if (std::wstring(argv[3]) == L"archive") {
+      const auto snapshot = recorder.Snapshot();
+      check(std::any_of(snapshot.reports.begin(), snapshot.reports.end(), [](const auto& text) {
+        return text.find("fixture-persisted-system-crash") != std::string::npos;
+      }), "Restart lost an archived system event");
+      recorder.Shutdown();
+      return 0;
+    }
+    if (std::wstring(argv[3]) == L"idle") {
+      check(recorder.Snapshot().dump_available, "Dedicated helper did not start");
+      Sleep(15000);
+      recorder.Shutdown();
+      check(files(argv[2], ".pending").empty(), "Clean shutdown left a pending dump");
+      return 0;
+    }
     if (std::wstring(argv[3]) == L"event_snapshot") {
       const auto snapshot = recorder.Snapshot();
       json exits = json::array();
@@ -105,17 +127,52 @@ int wmain(int argc, wchar_t** argv) {
   check(!crash.at("faultModule").get<std::string>().empty(), "Fault module is missing");
   check(!crash.at("frames").empty(), "Fault stack locations were not saved");
   check(crash.at("frames").size() <= 24, "Fault stack is unbounded");
+  const auto dumps = files(root, ".dmp");
+  check(dumps.size() == 1, "Out-of-process crash dump was not saved");
+  check(read(dumps.front()).substr(0, 4) == "MDMP", "Crash dump header is invalid");
+  check(fs::file_size(dumps.front()) <= 16 * 1024 * 1024, "Dump exceeded its limit");
+  auto dump = read(dumps.front());
+  PMINIDUMP_DIRECTORY dump_directory = nullptr;
+  void* dump_stream = nullptr;
+  ULONG dump_stream_size = 0;
+  check(MiniDumpReadDumpStream(dump.data(), ExceptionStream, &dump_directory,
+      &dump_stream, &dump_stream_size) && dump_stream_size >= sizeof(MINIDUMP_EXCEPTION_STREAM),
+      "Dump lost the crashing exception context");
+  const auto* exception = static_cast<MINIDUMP_EXCEPTION_STREAM*>(dump_stream);
+  check(exception->ExceptionRecord.ExceptionCode == 0xE00000AA && exception->ThreadId != 0,
+      "Helper captured its own exception instead of the crashing process");
+  check(exception->ThreadContext.DataSize > 0 &&
+      static_cast<uint64_t>(exception->ThreadContext.Rva) + exception->ThreadContext.DataSize <= dump.size(),
+      "Crash context bytes are missing or outside the dump");
+  check(MiniDumpReadDumpStream(dump.data(), ModuleListStream, &dump_directory,
+      &dump_stream, &dump_stream_size) && dump_stream_size >= sizeof(ULONG32) &&
+      static_cast<MINIDUMP_MODULE_LIST*>(dump_stream)->NumberOfModules > 0,
+      "Dump lost module identity needed for symbol matching");
   check(read(reports.front()).find("\\\\") == std::string::npos, "Crash report contains a full path");
   check(read(files(root, ".jsonl").front()).find("webview.cookie_read_started") != std::string::npos,
       "Last browser operation was lost on hard crash");
   const auto chained = root / "chained";
   check(child(chained, L"chain") == 0xE00000AA, "Exception filter chain recursed or swallowed the crash");
   check(files(chained, ".json").size() == 1, "Reinstalled exception filter lost the crash report");
+  const auto no_helper = root / "missing-helper";
+  fs::create_directories(no_helper);
+  wchar_t executable[32768]{};
+  GetModuleFileNameW(nullptr, executable, 32768);
+  const auto isolated_binary = no_helper / "fixture.exe";
+  fs::copy_file(executable, isolated_binary);
+  check(child(no_helper, L"missing-helper", isolated_binary) == 0xE00000AA, "Missing helper prevented normal startup/crash behavior");
+  check(files(no_helper, ".json").size() == 1 && files(no_helper, ".dmp").empty(), "Missing helper lost ordinary crash diagnostics");
+  const auto persisted = root / "persisted";
+  fs::create_directories(persisted / "native" / "system");
+  { std::ofstream file(persisted / "native" / "system" / "crash-1-1.json");
+    file << "{\"event\":\"fixture-persisted-system-crash\"}"; }
+  check(child(persisted, L"archive") == 0, "System archive was not preserved across launch");
   const auto opted_out = root / "opted-out";
   fs::create_directories(opted_out);
   check(child(opted_out, L"disable") == 0xE00000AA, "Opt-out changed crash behavior");
   check(files(opted_out, ".json").size() == 1 &&
       fs::file_size(files(opted_out, ".json").front()) == 0, "Opt-out still wrote a crash report");
+  check(files(opted_out, ".dmp").empty(), "Opt-out still wrote a memory dump");
   const auto trace_count = files(opted_out, ".jsonl").size();
   check(child(opted_out, L"crash") == 0xE00000AA, "Restarted opt-out child failed");
   check(files(opted_out, ".jsonl").size() == trace_count, "Restart ignored persisted opt-out");
@@ -143,4 +200,5 @@ int wmain(int argc, wchar_t** argv) {
   // The test owns this freshly generated absolute directory and all children.
   fs::remove_all(root);
   std::cout << checks << " native diagnostic checks passed" << std::endl;
+  return 0;
 }

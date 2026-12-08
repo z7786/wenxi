@@ -24,9 +24,10 @@ public class TextureSW: NSObject, FlutterTexture, ResizableTextureProtocol {
 
     super.init()
 
-    DispatchQueue.main.async {
-      self.initMPV()
-    }
+    // Context replacement must complete before the previous output is restored.
+    // Deferred initialization could keep this texture alive across replacement
+    // and create a second render context on the same mpv handle.
+    self.initMPV()
   }
 
   deinit {
@@ -60,8 +61,8 @@ public class TextureSW: NSObject, FlutterTexture, ResizableTextureProtocol {
       renderContext,
       { (ctx) in
         let that = unsafeBitCast(ctx, to: TextureSW.self)
-        DispatchQueue.main.async {
-          that.updateCallback()
+        DispatchQueue.main.async { [weak that] in
+          that?.updateCallback()
         }
       },
       UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())

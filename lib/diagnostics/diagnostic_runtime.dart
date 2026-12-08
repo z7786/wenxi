@@ -59,7 +59,7 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     bool? enabled;
     Json native = {};
     try {
-      if (Platform.isAndroid || Platform.isWindows) {
+      if (Platform.isAndroid || Platform.isWindows || Platform.isIOS) {
         final paths = asJson(
           await MethodChannel(
                 Platform.isWindows
@@ -85,7 +85,9 @@ class DiagnosticRuntime with WidgetsBindingObserver {
     } catch (error) {
       failure = error;
       // If the native layer cannot read the preference, respect a possible opt-out.
-      if (Platform.isAndroid || Platform.isWindows) enabled = false;
+      if (Platform.isAndroid || Platform.isWindows || Platform.isIOS) {
+        enabled = false;
+      }
     }
     final log = DiagnosticLog.open(directory, enabled: enabled);
     _current = DiagnosticRuntime.attach(log);

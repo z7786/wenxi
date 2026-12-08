@@ -39,6 +39,13 @@ DiagnosticBridge::DiagnosticBridge(flutter::BinaryMessenger* messenger) {
       } else if (call.method_name() == "diagnosticClear") {
         if (recorder.Clear()) result->Success();
         else result->Error("diagnostics_clear", "Unable to clear all Windows diagnostic files");
+      } else if (call.method_name() == "diagnosticDumps") {
+        EncodableList dumps;
+        for (const auto& dump : recorder.Dumps()) dumps.push_back(EncodableValue(EncodableMap{
+          {EncodableValue("name"), EncodableValue(dump.first)},
+          {EncodableValue("bytes"), EncodableValue(dump.second)},
+        }));
+        result->Success(EncodableValue(std::move(dumps)));
       } else if (call.method_name() == "diagnosticSnapshot") {
         const auto snapshot = recorder.Snapshot();
         EncodableList reports, traces, exits;
@@ -70,6 +77,8 @@ DiagnosticBridge::DiagnosticBridge(flutter::BinaryMessenger* messenger) {
           {EncodableValue("exits"), EncodableValue(std::move(exits))},
           {EncodableValue("exitHistoryUnavailable"), EncodableValue(snapshot.event_log_error != ERROR_SUCCESS)},
           {EncodableValue("eventLogError"), EncodableValue(static_cast<int64_t>(snapshot.event_log_error))},
+          {EncodableValue("nativeCaptureAvailable"), EncodableValue(snapshot.dump_available)},
+          {EncodableValue("exitRecoveryPending"), EncodableValue(snapshot.recovery_pending)},
         }));
       } else {
         result->NotImplemented();

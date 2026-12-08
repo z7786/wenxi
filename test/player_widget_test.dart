@@ -4262,6 +4262,94 @@ void main() {
   );
 
   testWidgets(
+    'Double tapping pause and resume retains the upward locked boost',
+    (tester) async {
+      final page = await render(tester);
+      final controller = page.fixture.controller;
+      final backend = page.fixture.current;
+      await controller.setRate(1.5);
+      await tester.pump();
+      final gesture = await tester.startGesture(const Offset(196, 300));
+      await tester.pump(const Duration(milliseconds: 700));
+      await gesture.moveBy(const Offset(48, 0));
+      await gesture.moveBy(const Offset(0, -60));
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 1300));
+      expect(controller.boostLocked, isTrue);
+      expect(backend.state.rate, 3);
+      final position = backend.state.position;
+      for (final playing in [false, true, false, true]) {
+        await tester.tapAt(const Offset(196, 300));
+        await tester.pump(const Duration(milliseconds: 70));
+        await tester.tapAt(const Offset(196, 300));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(backend.state.playing, playing);
+        expect(controller.boostLocked, isTrue);
+        expect(backend.state.rate, 3);
+        expect(backend.state.position, position);
+        expect(find.byKey(const Key('player-top-controls')), findsNothing);
+        expect(find.byKey(const Key('player-bottom-controls')), findsNothing);
+      }
+      final cancel = await tester.startGesture(const Offset(196, 300));
+      await tester.pump(const Duration(milliseconds: 700));
+      await cancel.moveBy(const Offset(0, 60));
+      await cancel.up();
+      await tester.pump();
+      expect(controller.boosting, isFalse);
+      expect(backend.state.rate, 1.5);
+      expect(page.fixture.history.preferences.rate, 1.5);
+      expect(page.fixture.history.preferences.boostRate, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Volume and brightness HUDs remain visible during upward locked boost',
+    (tester) async {
+      final device = _CappedSystemVolumeDevice();
+      final page = await render(tester, suppliedDevice: device);
+      final controller = page.fixture.controller;
+      final gesture = await tester.startGesture(const Offset(196, 300));
+      await tester.pump(const Duration(milliseconds: 700));
+      await gesture.moveBy(const Offset(0, -60));
+      await gesture.up();
+      await tester.pump();
+      expect(controller.boostLocked, isTrue);
+      expect(find.byKey(const Key('player-boost-indicator')), findsOneWidget);
+
+      await tester.dragFrom(const Offset(310, 350), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expect(device.systemVolume, 70);
+      expect(find.text('音量  70%'), findsOneWidget);
+      expect(find.text('音量  100%'), findsNothing);
+      expect(controller.boostLocked, isTrue);
+      expect(page.fixture.current.state.rate, 2);
+
+      await tester.pump(const Duration(milliseconds: 1700));
+      expect(find.byKey(const Key('player-boost-indicator')), findsNothing);
+      expect(find.text('音量  70%'), findsNothing);
+      await tester.dragFrom(const Offset(310, 350), const Offset(0, 160));
+      await tester.pumpAndSettle();
+      expect(device.systemVolume, lessThan(70));
+      expect(find.text('音量  ${device.systemVolume.round()}%'), findsOneWidget);
+      expect(controller.state.volume, device.systemVolume);
+      expect(page.fixture.history.preferences.volume, device.systemVolume);
+
+      final brightness = device.brightness;
+      await tester.dragFrom(const Offset(90, 400), const Offset(0, -120));
+      await tester.pumpAndSettle();
+      expect(device.brightness, greaterThan(brightness));
+      expect(
+        find.text('亮度  ${(device.brightness * 100).round()}%'),
+        findsOneWidget,
+      );
+      expect(controller.boostLocked, isTrue);
+      expect(page.fixture.current.state.rate, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'A downward turn cancels a temporary boost before releasing the finger',
     (tester) async {
       final page = await render(tester);

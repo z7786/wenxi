@@ -50,6 +50,7 @@ android {
         release {
             signingConfig = signingConfigs.findByName("release")
             ndk {
+                debugSymbolLevel = "FULL"
                 // Flutter prepopulates three ABIs; replace that set rather than
                 // adding to it, so unsupported native slices cannot bloat APKs.
                 abiFilters.clear()
@@ -64,6 +65,7 @@ android {
 }
 flutter { source = "../.." }
 dependencies {
+    implementation(project(":asterlink-xcrash"))
     implementation(files("libs/gopeed-1.8.1.aar"))
     implementation(libs.bundles.platform)
     implementation(libs.zxing.embedded)

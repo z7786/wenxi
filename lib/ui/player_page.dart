@@ -20,6 +20,7 @@ import '../domain/playback_source.dart';
 import '../platform/playback_device.dart';
 import '../platform/player_screenshot.dart';
 import '../playback/playback_controller.dart';
+import '../playback/playback_background.dart';
 import '../playback/playback_ui_diagnostics.dart';
 import '../playback/floating_playback.dart';
 import '../playback/playback_sleep_timer.dart';
@@ -109,6 +110,7 @@ class _PlayerPageState extends State<PlayerPage>
   bool _rotationPending = false;
   PlaybackOrientation? _layoutTarget, _orientationOverride;
   StreamSubscription<String>? _actions;
+  late final PlaybackBackground _backgroundPlayback;
   bool visible = true,
       locked = false,
       fullscreen = false,
@@ -214,6 +216,7 @@ class _PlayerPageState extends State<PlayerPage>
     _chrome = AnimationController(vsync: this, value: 1);
     WidgetsBinding.instance.addObserver(this);
     controller.addListener(_onController);
+    _backgroundPlayback = PlaybackBackground(controller, device);
     controller.beforePlay = _preparePresentation;
     device.addListener(_onDevice);
     _actions = device.actions.listen(
@@ -225,6 +228,13 @@ class _PlayerPageState extends State<PlayerPage>
             await controller.skip(-15);
           case 'forward':
             await controller.skip(15);
+          case 'play':
+            await controller.play();
+          case 'pause':
+            await controller.pause();
+          case 'backgroundFailed':
+            controller.backgroundPlaybackReady = false;
+            controller.backgroundPlaybackFailed();
           case 'hidden':
             await controller.background(pictureInPicture: false);
         }
@@ -423,6 +433,11 @@ class _PlayerPageState extends State<PlayerPage>
   }
 
   Future<void> _preparePresentation() async {
+    await _backgroundPlayback.sync(preparing: true);
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden) {
+      return;
+    }
     while (mounted && !_leaving) {
       final revision = _layoutRevision;
       await _syncDevice();
@@ -689,6 +704,7 @@ class _PlayerPageState extends State<PlayerPage>
       controller.beforePlay = null;
     }
     unawaited(_actions?.cancel());
+    _backgroundPlayback.dispose();
     controller.removeListener(_onController);
     _finishPinch(refresh: false);
     device.removeListener(_onDevice);
@@ -2746,6 +2762,18 @@ class _PlayerPageState extends State<PlayerPage>
               },
             ),
           ),
+          if (device.supportsBackgroundPlayback)
+            AppSwitchListTile(
+              key: const Key('player-background-playback'),
+              title: const Text('后台播放'),
+              subtitle: const Text('切换应用或息屏后继续播放声音'),
+              value: controller.preferences.backgroundPlayback,
+              onChanged: (value) => _run(
+                () => controller.updatePreferences(
+                  controller.preferences.copyWith(backgroundPlayback: value),
+                ),
+              ),
+            ),
           AppSwitchListTile(
             key: const Key('player-folder-memory'),
             title: const Text('记住此文件夹的设置'),
@@ -3943,7 +3971,7 @@ class _PlayerPageState extends State<PlayerPage>
                           ),
                         ),
                       if (hud.isNotEmpty &&
-                          !controller.boosting &&
+                          !_boostGestureActive &&
                           !pip &&
                           !_editingLayout)
                         Center(
@@ -4068,7 +4096,7 @@ class _PlayerPageState extends State<PlayerPage>
             _chromePreferences.showLockButton,
             _icon(
               isLocked ? '解除锁定' : '锁定画面',
-              isLocked ? CupertinoIcons.lock_fill : CupertinoIcons.lock,
+              isLocked ? CupertinoIcons.lock : CupertinoIcons.lock_open,
               _toggleLock,
               color: Colors.white,
               key: Key(isLocked ? 'player-unlock' : 'player-lock'),

@@ -30,6 +30,38 @@ void main() {
   );
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+    'Native checkpoint persists preceding breadcrumbs before the timer fires',
+    () {
+      final directory = Directory.systemTemp.createTempSync(
+        'diagnostic-checkpoint-',
+      );
+      final log = DiagnosticLog.open(directory);
+      final previous = DiagnosticLog.active;
+      DiagnosticLog.active = log;
+      try {
+        log.record('fixture.before_native');
+        DiagnosticLog.checkpoint(
+          'fixture.native.begin',
+          fields: {'instance': 42},
+        );
+        final contents = directory
+            .listSync()
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.jsonl'))
+            .map((file) => file.readAsStringSync())
+            .join();
+        expect(contents, contains('fixture.before_native'));
+        expect(contents, contains('fixture.native.begin'));
+        expect(contents, contains('42'));
+      } finally {
+        log.close();
+        DiagnosticLog.active = previous;
+        directory.deleteSync(recursive: true);
+      }
+    },
+  );
+
   group('Diagnostic privacy', () {
     test('Removes secrets from structured fields before serialization', () {
       final clean = LogRedactor.json({

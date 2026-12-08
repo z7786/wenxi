@@ -1,4 +1,5 @@
 #include "native_diagnostics.h"
+#include "crash_dump.h"
 
 #include <shlobj.h>
 #include <winevt.h>
@@ -7,6 +8,7 @@
 #include <filesystem>
 #include <regex>
 #include <utility>
+#include <thread>
 
 #ifndef FLUTTER_VERSION
 #define FLUTTER_VERSION "test"
@@ -54,6 +56,16 @@ std::vector<fs::directory_entry> Files(const fs::path& directory, bool crash) {
   });
   return files;
 }
+std::vector<fs::directory_entry> DumpFiles(const fs::path& directory) {
+  std::vector<fs::directory_entry> files;
+  if (!RegularPath(directory, true)) return files;
+  const std::wregex pattern(L"dump-[0-9]+-[0-9]+\\.dmp");
+  for (const auto& file : fs::directory_iterator(directory)) {
+    if (std::regex_match(file.path().filename().wstring(), pattern) && RegularPath(file.path())) files.push_back(file);
+  }
+  std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.last_write_time() > b.last_write_time(); });
+  return files;
+}
 std::string ReadBounded(const fs::path& path, size_t limit) {
   HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -99,7 +111,7 @@ void Location(void* address, char* module, size_t capacity, uint64_t* offset) no
 }
 unsigned FaultFrames(CONTEXT* source, bool stack_overflow) noexcept {
   unsigned count = 0;
-#if defined(_M_X64)
+#if defined(_M_X64) && defined(_MSC_VER)
   // No C++ objects needing unwinding inside this SEH guard. Bad stack memory
   // truncates the backtrace; it never replaces the original exception.
   __try {
@@ -122,6 +134,10 @@ unsigned FaultFrames(CONTEXT* source, bool stack_overflow) noexcept {
       if (context.Rsp <= previous_sp) break;
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {}
+#elif defined(_M_ARM64)
+  crash_frames[count++] = reinterpret_cast<void*>(source->Pc);
+#elif defined(__x86_64__)
+  crash_frames[count++] = reinterpret_cast<void*>(source->Rip);
 #endif
   return count;
 }
@@ -139,7 +155,7 @@ std::string EventString(const EVT_VARIANT& value, bool basename = false) {
   if (text.size() > 160) text.resize(160);
   std::string clean;
   for (const auto ch : text) {
-    clean += ch >= 32 && ch < 127 && ch != L'\\' && ch != L'/' ? static_cast<char>(ch) : '_';
+    clean += ch >= 32 && ch < 127 && ch != L'\\' && ch != L'/' && ch != L'"' ? static_cast<char>(ch) : '_';
   }
   return clean;
 }
@@ -252,6 +268,7 @@ bool NativeDiagnostics::Initialize(const std::wstring& test_directory) noexcept 
     enabled_ = GetFileAttributesW((root / L"disabled").c_str()) == INVALID_FILE_ATTRIBUTES &&
         GetLastError() == ERROR_FILE_NOT_FOUND;
     if (enabled_) { OpenCrash(); OpenTrace(); }
+    if (enabled_) CrashDump::Instance().Start((root / L"native" / Wide("dump-" + session_ + ".dmp")).wstring());
     Prune();
     recorder = this;
     ULONG stack_reserve = 64 * 1024;
@@ -259,8 +276,12 @@ bool NativeDiagnostics::Initialize(const std::wstring& test_directory) noexcept 
     InstallExceptionHandler();
     initialized_ = true;
     Record("windows.session_started", 0, 0, 0);
+    if (enabled_) {
+      recovery_pending_ = true;
+      std::thread([this] { RecoverSystemCrashes(); recovery_pending_ = false; }).detach();
+    }
     return true;
-  } catch (...) { enabled_ = false; CloseFiles(); directory_.clear(); return false; }
+  } catch (...) { enabled_ = false; CrashDump::Instance().Stop(); CloseFiles(); directory_.clear(); return false; }
 }
 
 void NativeDiagnostics::InstallExceptionHandler() noexcept {
@@ -288,6 +309,14 @@ void NativeDiagnostics::CloseFiles() {
   if (crash_ != INVALID_HANDLE_VALUE) CloseHandle(std::exchange(crash_, INVALID_HANDLE_VALUE));
 }
 void NativeDiagnostics::Prune() {
+  const auto dumps = DumpFiles(fs::path(directory_) / L"native");
+  for (size_t i = 0; i < dumps.size(); ++i) {
+    const auto& file = dumps[i];
+    if (i >= 3 || file.file_size() > 16 * 1024 * 1024 ||
+        fs::file_time_type::clock::now() - file.last_write_time() > std::chrono::milliseconds(kRetentionMs)) {
+      DeleteFileW(file.path().c_str());
+    }
+  }
   for (const bool crash : {false, true}) {
     auto files = Files(fs::path(directory_) / L"native", crash);
     size_t kept = 0;
@@ -329,7 +358,10 @@ void NativeDiagnostics::Record(const char* event, int64_t a, int64_t b, int64_t 
 LONG WINAPI NativeDiagnostics::UnhandledException(EXCEPTION_POINTERS* info) noexcept {
   auto* self = recorder;
   if (self && self->enabled_ && info && info->ExceptionRecord &&
-      self->crashing_.exchange(1) == 0 && self->crash_ != INVALID_HANDLE_VALUE) {
+      self->crashing_.exchange(1) == 0) {
+    // Notify the independent writer before attempting any in-process module
+    // lookup/unwind. A broken loader/stack must not prevent the dump attempt.
+    CrashDump::Instance().Capture(info);
     char module[160];
     uint64_t offset = 0;
     Location(info->ExceptionRecord->ExceptionAddress, module, sizeof(module), &offset);
@@ -368,11 +400,22 @@ bool NativeDiagnostics::SetEnabled(bool enabled) noexcept {
   try {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (directory_.empty()) return false;
+    if (enabled_.load() == enabled) return true;
     const auto flag = fs::path(directory_) / L"disabled";
     if (enabled) {
+      // Do not import Windows-owned events created while recording was off.
+      const auto cutoff = std::to_string(Now());
+      HANDLE history = CreateFileW((fs::path(directory_) / L"native-history-after").c_str(),
+          GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+          FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, nullptr);
+      const bool saved = Write(history, cutoff.data(), cutoff.size());
+      if (history != INVALID_HANDLE_VALUE) CloseHandle(history);
+      if (!saved) return false;
+      history_after_ = std::stoll(cutoff);
       if (!DeleteFileW(flag.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) return false;
       if (crash_ == INVALID_HANDLE_VALUE) OpenCrash();
       if (trace_ == INVALID_HANDLE_VALUE) OpenTrace();
+      CrashDump::Instance().Start((fs::path(directory_) / L"native" / Wide("dump-" + session_ + ".dmp")).wstring());
     } else {
       HANDLE file = CreateFileW(flag.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, nullptr);
@@ -380,7 +423,10 @@ bool NativeDiagnostics::SetEnabled(bool enabled) noexcept {
       const bool ok = Write(file, "disabled", 8);
       CloseHandle(file);
       if (!ok) return false;
+      enabled_ = false;
+      CrashDump::Instance().Stop();
     }
+    ++history_revision_;
     enabled_ = enabled;
     return true;
   } catch (...) { return false; }
@@ -391,12 +437,18 @@ bool NativeDiagnostics::Clear() noexcept {
   const bool was_enabled = enabled_.exchange(false);
   try {
     const std::lock_guard<std::mutex> lock(mutex_);
+    CrashDump::Instance().Stop();
+    ++history_revision_;
     CloseFiles();
     bool ok = true;
+    for (const auto& file : DumpFiles(fs::path(directory_) / L"native")) if (!DeleteFileW(file.path().c_str())) ok = false;
     for (bool crash : {false, true}) {
       for (const auto& file : Files(fs::path(directory_) / L"native", crash)) {
         if (!DeleteFileW(file.path().c_str())) ok = false;
       }
+    }
+    for (const auto& file : Files(fs::path(directory_) / L"native" / L"system", true)) {
+      if (!DeleteFileW(file.path().c_str())) ok = false;
     }
     // Windows owns its Application log; clearing our logs only advances our
     // local cutoff so an export does not silently reimport the cleared history.
@@ -407,7 +459,7 @@ bool NativeDiagnostics::Clear() noexcept {
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH, nullptr);
     if (!Write(file, cutoff.data(), cutoff.size())) ok = false;
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-    if (was_enabled) { OpenCrash(); OpenTrace(); }
+    if (was_enabled) { OpenCrash(); OpenTrace(); CrashDump::Instance().Start((fs::path(directory_) / L"native" / Wide("dump-" + session_ + ".dmp")).wstring()); }
     enabled_ = was_enabled;
     return ok;
   } catch (...) { enabled_ = was_enabled; return false; }
@@ -427,13 +479,72 @@ NativeDiagnosticSnapshot NativeDiagnostics::Snapshot() {
         if (destination.size() == kFilesPerKind) break;
       }
     }
+    // Read our persisted archive even if Windows has since rotated its events.
+    result.event_log_error = event_log_error_;
+    result.dump_available = enabled_ && CrashDump::Instance().available();
+    result.recovery_pending = recovery_pending_;
+    size_t index = 0;
+    for (const auto& file : Files(fs::path(directory_) / L"native" / L"system", true)) {
+      if (index++ >= 8 || fs::file_time_type::clock::now() - file.last_write_time() > std::chrono::milliseconds(kRetentionMs)) {
+        DeleteFileW(file.path().c_str());
+        continue;
+      }
+      auto text = ReadBounded(file.path(), kCrashBytes);
+      if (!text.empty()) result.reports.push_back(std::move(text));
+    }
   }
-  // Fail-fast/driver faults may bypass all in-process handlers. Ask Windows
-  // for this application's Event 1000 records when the user requests a report.
-  if (enabled_) CollectSystemCrashes(result, history_after_);
+  return result;
+}
+void NativeDiagnostics::RecoverSystemCrashes() noexcept {
+  try {
+    int64_t cutoff;
+    uint64_t revision;
+    { const std::lock_guard<std::mutex> lock(mutex_); cutoff = history_after_; revision = history_revision_; }
+    NativeDiagnosticSnapshot recovered;
+    CollectSystemCrashes(recovered, cutoff);
+    event_log_error_ = recovered.event_log_error;
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!enabled_ || cutoff != history_after_ || revision != history_revision_) return;
+    const auto folder = fs::path(directory_) / L"native" / L"system";
+    fs::create_directories(folder);
+    if (!RegularPath(folder, true)) return;
+    for (const auto& crash : recovered.exits) {
+      const auto path = folder / Wide("crash-" + std::to_string(crash.time) + "-" + std::to_string(crash.record_id) + ".json");
+      if (fs::exists(path)) continue;
+      const auto pending = path.wstring() + L".pending";
+      HANDLE file = CreateFileW(pending.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                               CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (file == INVALID_HANDLE_VALUE) continue;
+      char record[2048];
+      const int size = _snprintf_s(record, sizeof(record), _TRUNCATE,
+          "{\"time\":%lld,\"event\":\"windows.system_exit\",\"reason\":\"native_crash\","
+          "\"version\":\"%s\",\"faultModule\":\"%s\",\"exceptionCode\":\"%s\",\"faultOffset\":\"%s\"}",
+          crash.time, crash.version.c_str(), crash.module.c_str(), crash.code.c_str(), crash.offset.c_str());
+      const bool written = size > 0 && Write(file, record, size) && FlushFileBuffers(file);
+      CloseHandle(file);
+      if (!written || !MoveFileExW(pending.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) DeleteFileW(pending.c_str());
+    }
+    size_t index = 0;
+    for (const auto& file : Files(folder, true)) {
+      if (index++ >= 8 || fs::file_time_type::clock::now() - file.last_write_time() > std::chrono::milliseconds(kRetentionMs)) DeleteFileW(file.path().c_str());
+    }
+  } catch (...) { event_log_error_ = ERROR_WRITE_FAULT; }
+}
+std::vector<std::pair<std::string, std::vector<uint8_t>>> NativeDiagnostics::Dumps() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  std::vector<std::pair<std::string, std::vector<uint8_t>>> result;
+  if (directory_.empty()) return result;
+  Prune();
+  for (const auto& file : DumpFiles(fs::path(directory_) / L"native")) {
+    const auto bytes = ReadBounded(file.path(), 16 * 1024 * 1024);
+    if (bytes.size() < 4 || bytes.substr(0, 4) != "MDMP") continue;
+    result.emplace_back(file.path().filename().string(), std::vector<uint8_t>(bytes.begin(), bytes.end()));
+    if (result.size() == 2) break;
+  }
   return result;
 }
 void NativeDiagnostics::Shutdown() noexcept {
+  CrashDump::Instance().Stop();
   Record("windows.session_finished", 0, 0, 0);
   enabled_ = false;
   const std::lock_guard<std::mutex> lock(mutex_);

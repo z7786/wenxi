@@ -719,6 +719,38 @@ void main() {
         expect(fixture.current.state.rate, 1.25);
       },
     );
+    for (final pendingRate in [false, true]) {
+      test(
+        'Playback toggles preserve a locked speed with pending rate $pendingRate',
+        () async {
+          await fixture.controller.start();
+          await fixture.controller.setRate(1.5);
+          final backend = fixture.current;
+          final barrier = Completer<void>();
+          if (pendingRate) backend.rateBarrier = barrier.future;
+          final begin = fixture.controller.beginBoost();
+          final adjust = fixture.controller.adjustBoost(3.5);
+          fixture.controller.lockBoost();
+          await fixture.controller.releaseBoost();
+          final pause = fixture.controller.toggle();
+          await Future<void>.delayed(Duration.zero);
+          expect(backend.state.playing, isFalse);
+          final play = fixture.controller.toggle();
+          barrier.complete();
+          await Future.wait([begin, adjust, pause, play]);
+          expect(backend.state.playing, isTrue);
+          expect(backend.state.rate, 3.5);
+          expect(fixture.controller.boosting, isTrue);
+          expect(fixture.controller.boostLocked, isTrue);
+          expect(fixture.controller.effectiveRate, 3.5);
+          expect(fixture.history.preferences.rate, 1.5);
+          expect(fixture.history.preferences.boostRate, 2);
+          await fixture.controller.endBoost();
+          expect(backend.state.rate, 1.5);
+          expect(backend.state.playing, isTrue);
+        },
+      );
+    }
     for (final action in ['pause', 'next', 'background', 'select speed']) {
       test('A locked speed is cleared by $action', () async {
         await fixture.controller.start();

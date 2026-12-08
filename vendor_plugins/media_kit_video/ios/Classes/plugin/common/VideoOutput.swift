@@ -1,5 +1,6 @@
 #if canImport(Flutter)
   import Flutter
+  import UIKit
 #elseif canImport(FlutterMacOS)
   import FlutterMacOS
 #endif
@@ -35,6 +36,13 @@ public class VideoOutput: NSObject {
   private var textureId: Int64 = -1
   private var currentSize: CGSize = CGSize.zero
   private var disposed: Bool = false
+  // A lifecycle callback must finish any in-flight GPU work before iOS suspends.
+  // Never hold this lock while synchronously dispatching back to the main thread.
+  private let renderLock = NSLock()
+  private var suspended = false
+  private var savedVideoTrack: String?
+  private var hardwareTexture = false
+  private var lifecycleObservers = [NSObjectProtocol]()
 
   init(
     handle: Int64,
@@ -54,12 +62,28 @@ public class VideoOutput: NSObject {
 
     super.init()
 
+    #if os(iOS)
+      suspended = UIApplication.shared.applicationState != .active
+      let center = NotificationCenter.default
+      for name in [UIApplication.willResignActiveNotification, UIScene.willDeactivateNotification] {
+        lifecycleObservers.append(center.addObserver(forName: name, object: nil, queue: .main) {
+          [weak self] _ in self?.setSuspended(true)
+        })
+      }
+      for name in [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
+        lifecycleObservers.append(center.addObserver(forName: name, object: nil, queue: .main) {
+          [weak self] _ in self?.setSuspended(false)
+        })
+      }
+    #endif
+
     worker.enqueue {
       self._init()
     }
   }
 
   deinit {
+    for observer in lifecycleObservers { NotificationCenter.default.removeObserver(observer) }
     worker.cancel()
 
     disposed = true
@@ -74,8 +98,10 @@ public class VideoOutput: NSObject {
   }
 
   private func _init() {
+    renderLock.lock()
     let enableHardwareAcceleration =
-      VideoOutput.isSimulator ? false : enableHardwareAcceleration
+      VideoOutput.isSimulator || suspended ? false : enableHardwareAcceleration
+    hardwareTexture = enableHardwareAcceleration
 
     NSLog(
       "VideoOutput: enableHardwareAcceleration: \(enableHardwareAcceleration)"
@@ -115,11 +141,13 @@ public class VideoOutput: NSObject {
       )
     }
 
+    renderLock.unlock()
     DispatchQueue.main.sync { [weak self]() in
       guard let that = self else {
         return
       }
       that.registerTextureId()
+      if that.suspended { that.suspendVideoTrack() }
     }
   }
 
@@ -154,27 +182,66 @@ public class VideoOutput: NSObject {
       return
     }
 
-    if currentSize != size {
+    renderLock.lock()
+    if suspended || disposed { renderLock.unlock(); return }
+    let resized = currentSize != size
+    if resized {
       currentSize = size
 
       texture.resize(size)
-      DispatchQueue.main.sync { [weak self] in
-        guard let that = self else { return }
-        // textureUpdateCallback must run on the main thread
-        that.textureUpdateCallback(that.textureId, size)
-      }
     }
-
-    if disposed {
-      return
-    }
-
     texture.render(size)
+    renderLock.unlock()
     DispatchQueue.main.sync { [weak self] in
       guard let that = self else { return }
+      if that.suspended { return }
+      if resized { that.textureUpdateCallback(that.textureId, size) }
       // Textures must be marked as available from the main thread
       that.registry.textureFrameAvailable(that.textureId)
     }
+  }
+
+  // Runs on the main thread. Disabling the video track also prevents mpv from
+  // waiting for frames that the background texture intentionally cannot render.
+  private func setSuspended(_ value: Bool) {
+    renderLock.lock()
+    let changed = suspended != value
+    if changed && value {
+      texture?.finishRendering()
+      // Release GL resources while the app is still active. Keep a software mpv
+      // context for audio-only operation and for safe background destruction.
+      if hardwareTexture, let safe = texture as? SafeResizableTexture {
+        safe.replace { TextureSW(handle: handle, updateCallback: { [weak self] in self?.updateCallback() }) }
+        hardwareTexture = false
+        currentSize = .zero
+      }
+    } else if changed && !value && !VideoOutput.isSimulator && enableHardwareAcceleration,
+              let safe = texture as? SafeResizableTexture {
+      safe.replace { TextureHW(handle: handle, updateCallback: { [weak self] in self?.updateCallback() }) }
+      hardwareTexture = true
+      currentSize = .zero
+    }
+    suspended = value
+    renderLock.unlock()
+    guard changed else { return }
+    if value {
+      suspendVideoTrack()
+    } else {
+      if let track = savedVideoTrack {
+        mpv_set_property_string(handle, "vid", track)
+        savedVideoTrack = nil
+      }
+      updateCallback()
+    }
+  }
+
+  private func suspendVideoTrack() {
+    guard savedVideoTrack == nil else { return }
+    if let track = mpv_get_property_string(handle, "vid") {
+      savedVideoTrack = String(cString: track)
+      mpv_free(track)
+    }
+    mpv_set_property_string(handle, "vid", "no")
   }
 
     private var videoSize: CGSize {

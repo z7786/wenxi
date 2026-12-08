@@ -90,6 +90,16 @@ function Get-AsterLinkBuildSettings {
 
 function Get-AsterLinkDartDefines {
     param($Settings)
+    $buildRoot = Split-Path -Parent $PSScriptRoot
+    $buildCommit = (& git -C $buildRoot rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $buildCommit -match '^[a-f0-9]{40}$') {
+        $buildDirty = @(& git -C $buildRoot status --porcelain --untracked-files=no)
+        if ($buildDirty.Count -gt 0) { $buildCommit += '-dirty' }
+        "--dart-define=ASTERLINK_BUILD_COMMIT=$buildCommit"
+    }
+    if ($env:GITHUB_RUN_ID -match '^\d+$' -and $env:GITHUB_RUN_ATTEMPT -match '^\d+$') {
+        "--dart-define=ASTERLINK_BUILD_ID=$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
+    }
     "--dart-define=ASTERLINK_ANNOUNCEMENTS_URL=$($Settings.announcementsUrl)"
     @(
         "--dart-define=ASTERLINK_CONTROL_ENABLED=$($Settings.controlEnabled.ToString().ToLowerInvariant())"

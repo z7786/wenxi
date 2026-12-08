@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import '../core/app_version.dart';
 import 'redaction.dart';
+import 'build_identity.dart';
 
 export '../core/app_version.dart' show applicationVersion;
 
@@ -123,6 +124,7 @@ class DiagnosticLog extends ChangeNotifier {
           'session.start',
           fields: {
             'version': applicationVersion,
+            ...diagnosticBuildIdentity,
             'os': Platform.operatingSystem,
             'build': kReleaseMode
                 ? 'release'
@@ -141,6 +143,12 @@ class DiagnosticLog extends ChangeNotifier {
 
   static void event(String name, {Map<String, Object?> fields = const {}}) =>
       active?.record(name, fields: fields);
+
+  /// Only use at infrequent native operation boundaries, never per frame.
+  static void checkpoint(
+    String name, {
+    Map<String, Object?> fields = const {},
+  }) => active?.record(name, fields: fields, flush: true);
   static void error(
     String name,
     Object error,

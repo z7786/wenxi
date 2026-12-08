@@ -14,6 +14,6 @@ try {
         Invoke-AsterLinkTool -Command $Flutter -Arguments (@('build', 'ios', '--simulator', '--debug', '--no-pub', '--target=tool/ios-smoke.dart') + $defines) -Failure 'iOS simulator build failed'
     } else {
         Invoke-AsterLinkTool -Command 'python' -Arguments @('tool/build-ios-core.py') -Failure 'iOS native download core build failed'
-        Invoke-AsterLinkTool -Command $Flutter -Arguments (@('build', 'ios', '--release', '--no-codesign', '--no-pub') + $defines) -Failure 'Unsigned iOS device build failed'
+        Invoke-AsterLinkTool -Command $Flutter -Arguments (@('build', 'ios', '--release', '--no-codesign', '--no-pub', '--split-debug-info=build/symbols/ios-arm64') + $defines) -Failure 'Unsigned iOS device build failed'
     }
 } finally { Pop-Location }

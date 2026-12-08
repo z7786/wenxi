@@ -253,7 +253,7 @@ class ReleaseFilesTest(unittest.TestCase):
 
     def test_portable_archive_preserves_the_complete_runtime_layout(self):
         runtime = self.root / 'build/windows/x64/runner/Release'
-        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
+        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'asterlink_crash_helper.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
             file = runtime / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b'fixture')
@@ -262,13 +262,14 @@ class ReleaseFilesTest(unittest.TestCase):
         with zipfile.ZipFile(output / 'asterlink-1.2.3+4-windows-x64.zip') as archive:
             self.assertIn('data/app.so', archive.namelist())
             self.assertIn('asterlink_gopeed.exe', archive.namelist())
+            self.assertIn('asterlink_crash_helper.exe', archive.namelist())
             self.assertEqual(hashlib.sha256(archive.read('tools/player-7za.exe')).hexdigest(),
                              '5bea5af5215089d97749d438351d7288310d0b8a472616edbe1b34168ad1001c')
             self.assertFalse(any(name.startswith('Release/') for name in archive.namelist()))
 
     def test_runtime_with_private_key_is_rejected(self):
         runtime = self.root / 'build/windows/x64/runner/Release'
-        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so', 'private.jks'):
+        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'asterlink_crash_helper.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so', 'private.jks'):
             file = runtime / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b'fixture')
@@ -279,7 +280,7 @@ class ReleaseFilesTest(unittest.TestCase):
     def test_windows_architectures_stage_distinct_runtimes_and_installers(self):
         for architecture in ('x64', 'arm64'):
             runtime = self.root / ('build/windows/' + architecture + '/runner/Release')
-            for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
+            for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'asterlink_crash_helper.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
                 file = runtime / name
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_bytes(architecture.encode())
@@ -295,7 +296,7 @@ class ReleaseFilesTest(unittest.TestCase):
 
     def test_missing_or_corrupt_player_extractor_prevents_x64_publication(self):
         runtime = self.root / 'build/windows/x64/runner/Release'
-        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
+        for name in ('asterlink.exe', 'asterlink_gopeed.exe', 'asterlink_crash_helper.exe', 'flutter_windows.dll', 'libmpv-2.dll', 'data/app.so'):
             file = runtime / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b'fixture')

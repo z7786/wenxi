@@ -99,7 +99,7 @@ jobs:
         if: matrix.target == 'android'
         run: |
           $sdkmanager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
-          & $sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          & $sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
           if ($LASTEXITCODE -ne 0) { throw 'Android SDK installation failed.' }
           ./tool/build-android.ps1
           $settings = Get-Content -LiteralPath .local/build-config.json -Raw | ConvertFrom-Json
@@ -132,6 +132,15 @@ jobs:
           $installers = @(Get-ChildItem -LiteralPath .local/release-installer -Filter '*.exe' -File)
           if ($installers.Count -ne 1) { throw 'Expected one installer.' }
           python tool/package-release.py --platform windows --architecture $architecture --installer $installers[0].FullName
+      - name: Test Windows crash capture in isolated processes
+        if: matrix.target == 'windows'
+        run: |
+          cmake -S tool/tests/webview_native -B .local/native-diagnostics-test -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic test configuration failed.' }
+          cmake --build .local/native-diagnostics-test --config Release --target native_diagnostics_test
+          if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic test build failed.' }
+          ctest --test-dir .local/native-diagnostics-test -C Release -R '^native_diagnostics$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic regression failed.' }
       - name: Test account and playback compatibility with the ARM64 SDK
         if: matrix.target == 'windows-arm64'
         run: flutter test --no-pub --concurrency=4 test/account_cookie_test.dart test/account_identity_test.dart test/floating_playback_test.dart test/playback_features_test.dart test/download_playback_test.dart
@@ -139,6 +148,20 @@ jobs:
         run: |
           python tool/package-release.py --checksums
           if ($LASTEXITCODE -ne 0) { throw 'Release checksum generation failed.' }
+      - name: Archive matching build symbols
+        run: |
+          $platform = if ('${{ matrix.target }}' -eq 'android') { 'android' } else { 'windows' }
+          $architecture = if ('${{ matrix.target }}' -eq 'windows') { 'x64' } else { 'arm64' }
+          python tool/archive-symbols.py --platform $platform --architecture $architecture
+          if ($LASTEXITCODE -ne 0) { throw 'Build symbol archive failed.' }
+      - name: Save debugging symbols separately
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: symbols-${{ matrix.target }}-${{ github.sha }}
+          path: .local/symbols/*.zip
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
       - name: Save only release assets
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

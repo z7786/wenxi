@@ -16,6 +16,12 @@ abstract class PlaybackDevice extends ChangeNotifier {
   TargetPlatform get targetPlatform => defaultTargetPlatform;
   bool get isTelevision => false;
   bool get supportsOrientation => false;
+  bool get supportsBackgroundPlayback => false;
+  Future<void> updateBackgroundPlayback({
+    required bool enabled,
+    required bool playing,
+    required String title,
+  }) async {}
 
   /// Safe bounds independent of system bar visibility for the current viewport.
   EdgeInsets? systemInsetsFor(MediaQueryData media) => null;
@@ -97,6 +103,29 @@ class NativePlaybackDevice extends PlaybackDevice with WidgetsBindingObserver {
   bool get _desktop => _windows || _macos;
   @override
   bool get supportsOrientation => _mobile && !isTelevision;
+  @override
+  bool get supportsBackgroundPlayback => _mobile && !isTelevision;
+  final _backgroundGate = AsyncGate();
+  String _backgroundSignature = '';
+  @override
+  Future<void> updateBackgroundPlayback({
+    required bool enabled,
+    required bool playing,
+    required String title,
+  }) => _backgroundGate.run(() async {
+    if (_closed || !_started || !supportsBackgroundPlayback) return;
+    if (!identical(_handlerOwner, this)) {
+      throw StateError('Playback session is no longer active');
+    }
+    final signature = '$enabled/$playing/$title';
+    if (_backgroundSignature == signature) return;
+    await _invoke<void>('backgroundPlayback', {
+      'enabled': enabled,
+      'playing': playing,
+      'title': title,
+    });
+    _backgroundSignature = signature;
+  });
   @override
   bool get supportsExternalPlayer => _mobile || _desktop;
   @override
@@ -193,6 +222,9 @@ class NativePlaybackDevice extends PlaybackDevice with WidgetsBindingObserver {
           _inPip = args.boolean('active');
           notifyListeners();
         } else if (call.method == 'action') {
+          if (args.str('action') == 'backgroundFailed') {
+            _backgroundSignature = '';
+          }
           _actions.add(args.str('action'));
         } else if (call.method == 'volume') {
           _readSystemVolume(args);

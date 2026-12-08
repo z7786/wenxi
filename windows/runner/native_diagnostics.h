@@ -18,6 +18,8 @@ struct NativeDiagnosticSnapshot {
   std::vector<std::string> reports, traces;
   std::vector<WindowsCrashEvent> exits;
   DWORD event_log_error = ERROR_SUCCESS;
+  bool dump_available = false;
+  bool recovery_pending = false;
 };
 
 // Only fixed event identifiers and numeric fields cross the plugin boundary.
@@ -37,17 +39,22 @@ class NativeDiagnostics {
   const std::wstring& directory() const { return directory_; }
   const std::string& session() const { return session_; }
   NativeDiagnosticSnapshot Snapshot();
+  std::vector<std::pair<std::string, std::vector<uint8_t>>> Dumps();
   void Record(const char* event, int64_t a, int64_t b, int64_t c) noexcept;
   static LONG WINAPI UnhandledException(EXCEPTION_POINTERS* info) noexcept;
 
  private:
   void OpenTrace();
+  void RecoverSystemCrashes() noexcept;
   void OpenCrash();
   void Prune();
   void CloseFiles();
   std::mutex mutex_;
   std::atomic<bool> enabled_{false};
   std::atomic<long> crashing_{0};
+  std::atomic<DWORD> event_log_error_{ERROR_SUCCESS};
+  std::atomic<bool> recovery_pending_{false};
+  uint64_t history_revision_ = 0;
   std::atomic<bool> forwarding_filter_{false};
   std::wstring directory_, trace_path_, crash_path_;
   std::string session_;

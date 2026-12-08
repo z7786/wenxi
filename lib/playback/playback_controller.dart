@@ -206,6 +206,11 @@ class PlaybackController extends ChangeNotifier {
   int index, _generation = 0;
   bool loading = false, closed = false, boosting = false, _background = false;
   bool _visible = true;
+  bool backgroundPlaybackReady = false;
+  bool get backgroundPlaybackEnabled =>
+      preferences.backgroundPlayback && backgroundPlaybackReady;
+  bool get wantsPlayback => _playWhenReady && !sleepTimer.stopped && !closed;
+  bool get _canPlayInBackground => !_background || backgroundPlaybackEnabled;
   bool boostLocked = false;
   double? _temporaryBoostRate;
   Future<void>? _boostRateSync;
@@ -688,7 +693,9 @@ class PlaybackController extends ChangeNotifier {
           stage = 'play';
           sleepTimer.checkDeadline();
           session.playRequested = _playWhenReady && !sleepTimer.stopped;
-          if (_castTarget == null && !_background && session.playRequested) {
+          if (_castTarget == null &&
+              _canPlayInBackground &&
+              session.playRequested) {
             await backend.play();
           }
           if (!_current(session)) return;
@@ -1425,7 +1432,7 @@ class PlaybackController extends ChangeNotifier {
         sleepTimer.mode != PlaybackSleepMode.episode &&
         _playWhenReady &&
         canNext &&
-        !_background) {
+        _canPlayInBackground) {
       await load(nextIndex!, automaticAdvance: true);
     }
   }
@@ -1579,10 +1586,11 @@ class PlaybackController extends ChangeNotifier {
       await _restorePipBookmark(session);
       if (!_current(session) || !_visible) return;
     }
-    _background = false;
     _playWhenReady = true;
     _session?.playRequested = true;
     await _command((backend) async {
+      await beforePlay?.call();
+      if (closed || !_canPlayInBackground || !_playWhenReady) return;
       if (backend.state.completed) {
         _session?.completionHandled = false;
         await backend.seek(Duration.zero);
@@ -1595,7 +1603,10 @@ class PlaybackController extends ChangeNotifier {
     }, operation: 'play');
   }
 
-  Future<void> pause({bool save = true}) async {
+  Future<void> pause({
+    bool save = true,
+    bool preserveLockedBoost = false,
+  }) async {
     if (closed) return;
     if (usingSystemPip) {
       _playWhenReady = false;
@@ -1618,11 +1629,16 @@ class PlaybackController extends ChangeNotifier {
       operation: 'pause',
       whileLoading: true,
     );
-    await endBoost();
+    // Loading may have no backend yet, so no player stream will publish pause.
+    // Notify native background ownership even in that case.
+    _changed();
+    if (!preserveLockedBoost || !boostLocked) await endBoost();
     if (save) await saveProgress();
   }
 
-  Future<void> toggle() => state.playing ? pause() : play();
+  // Playback controls retain a locked speed; lifecycle pauses still clear it.
+  Future<void> toggle() =>
+      state.playing ? pause(preserveLockedBoost: true) : play();
   Future<void> seek(Duration position) async {
     final target = clampPlaybackPosition(position, state.duration);
     if (usingSystemPip) {
@@ -1688,6 +1704,13 @@ class PlaybackController extends ChangeNotifier {
     preferences = value;
     backend?.setAutomaticRenderQuality(value.automaticRenderQuality);
     if (!preferences.autoNext) _discardPrepared();
+    if (_background &&
+        !preferences.backgroundPlayback &&
+        !casting &&
+        !connectingCast &&
+        !usingSystemPip) {
+      await pause();
+    }
     _changed();
     if (save) {
       _persistedPreferences = value;
@@ -2017,11 +2040,23 @@ class PlaybackController extends ChangeNotifier {
     _visible = false;
     _background = !pictureInPicture;
     _session?.backend.setVideoMonitoringEnabled(!_background);
-    if (pictureInPicture || casting || connectingCast || _castTarget != null) {
+    if (pictureInPicture ||
+        casting ||
+        connectingCast ||
+        _castTarget != null ||
+        backgroundPlaybackEnabled) {
+      await endBoost();
       await saveProgress();
       return;
     }
     await pause();
+  }
+
+  void backgroundPlaybackFailed() {
+    if (closed) return;
+    notice = '后台播放暂不可用，请返回应用后重新开启';
+    if (_background) unawaited(pause());
+    _changed();
   }
 
   void foreground() {

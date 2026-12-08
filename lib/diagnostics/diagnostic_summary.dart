@@ -67,7 +67,7 @@ String diagnosticSummary(DiagnosticLog log, Json native, {String note = ''}) {
   }
 
   final reports = <Json>[];
-  for (final report in native.list('reports').take(8)) {
+  for (final report in native.list('reports').take(16)) {
     try {
       reports.add(asJson(jsonDecode(report.str('content'))));
     } catch (_) {
@@ -90,6 +90,9 @@ String diagnosticSummary(DiagnosticLog log, Json native, {String note = ''}) {
         );
       }
       _windowsFault(text, report, clean);
+      if (report.str('signal').isNotEmpty) {
+        text.writeln('  信号=${clean(report['signal'], 100)}');
+      }
     }
   }
   final exits = native.list('exits').toList()
@@ -112,6 +115,12 @@ String diagnosticSummary(DiagnosticLog log, Json native, {String note = ''}) {
   if (native.boolean('collectionFailed') ||
       native.boolean('exitHistoryUnavailable')) {
     text.writeln('部分系统诊断暂时无法读取，摘要保留了可用记录。');
+  }
+  if (native.boolean('exitRecoveryPending')) {
+    text.writeln('上次退出记录仍在后台恢复，稍后重新导出可补齐。');
+  }
+  if (log.enabled && native['nativeCaptureAvailable'] == false) {
+    text.writeln('原生崩溃采集当前不可用，已保留其他可用日志。');
   }
   text
     ..writeln()

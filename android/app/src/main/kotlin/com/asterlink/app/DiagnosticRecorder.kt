@@ -23,6 +23,11 @@ class DiagnosticRecorder(private val context: Context, private val now: () -> Lo
     private val recent = linkedMapOf<String, Long>()
     private var suppressed = 0L
     private var installed = false
+    private val nativeCrashes = NativeCrashRecorder(context)
+    private var historyRevision = 0L
+    @Volatile private var historyPending = false
+    @Volatile private var historyUnavailable = false
+    private val historyPattern = Regex("exit-[0-9]+-[0-9]+-[0-9]+\\.json")
     val enabled: Boolean get() = recording.get()
 
     companion object {
@@ -70,6 +75,8 @@ class DiagnosticRecorder(private val context: Context, private val now: () -> Lo
         if (installed) return
         installed = true
         runCatching { root.mkdirs(); prune() }
+        nativeCrashes.setEnabled(enabled)
+        recoverAfterLaunch()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             if (handlingCrash.compareAndSet(false, true)) {
@@ -205,16 +212,43 @@ class DiagnosticRecorder(private val context: Context, private val now: () -> Lo
                     // the serialized JSON itself could corrupt quoted stack strings.
                     mapOf("name" to file.name, "content" to data)
                 }.getOrNull()
+            } + runCatching { nativeCrashes.reports() }.getOrDefault(emptyList())
+        }
+        result["nativeCaptureAvailable"] = enabled && nativeCrashes.available
+        result["exitRecoveryPending"] = historyPending
+        result["exitHistoryUnavailable"] = historyUnavailable
+        if (recording.get()) synchronized(lock) {
+            runCatching { pruneHistory() }
+            result["exits"] = historyFiles().takeLast(12).mapNotNull {
+                runCatching { JSONObject(it.readText()).toMap() }.getOrNull()
             }
         }
+        return result
+    }
+
+    /** Started once off the UI thread; export reads our archive even if Android evicts its copy. */
+    fun recoverAfterLaunch() {
+        if (!enabled || historyPending) return
+        historyPending = true
+        runCatching {
+            Thread({
+                try { runCatching { nativeCrashes.recover() }; recoverSystemExits() } finally { historyPending = false }
+            }, "asterlink-exit-recovery").apply { isDaemon = true }.start()
+        }.onFailure { historyPending = false; historyUnavailable = true }
+    }
+
+    internal fun recoverSystemExits() {
         if (Build.VERSION.SDK_INT >= 30 && recording.get()) {
             try {
                 var nativeTraces = 0
+                val revision = synchronized(lock) { historyRevision }
                 val cutoff = maxOf(preferences.getLong("clearedAt", 0), now() - RETENTION_MS)
                 val activity = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                result["exits"] = activity.getHistoricalProcessExitReasons(context.packageName, 0, 12)
-                    .filter { it.timestamp > cutoff }.map { exit ->
-                        val data = mutableMapOf<String, Any>("time" to exit.timestamp,
+                val recovered = activity.getHistoricalProcessExitReasons(context.packageName, 0, 12)
+                    .filter { it.timestamp > cutoff }
+                    .filter { !File(root, "exit-${it.timestamp}-${it.pid}-${it.reason}.json").exists() }
+                    .map { exit ->
+                        val data = mutableMapOf<String, Any>("time" to exit.timestamp, "pid" to exit.pid,
                             "reason" to reasonName(exit.reason), "reasonCode" to exit.reason,
                             "status" to exit.status, "importance" to exit.importance,
                             "pssKb" to exit.pss, "rssKb" to exit.rss,
@@ -242,10 +276,43 @@ class DiagnosticRecorder(private val context: Context, private val now: () -> Lo
                         }
                         data
                     }
-            } catch (_: Exception) { result["exitHistoryUnavailable"] = true }
+                synchronized(lock) {
+                    if (revision != historyRevision || !recording.get()) return
+                    check(root.mkdirs() || root.isDirectory)
+                    for (entry in recovered) {
+                        val stamp = entry["time"] as Long
+                        val pid = entry["pid"] as Int
+                        val reason = entry["reasonCode"] as Int
+                        val target = File(root, "exit-$stamp-$pid-$reason.json")
+                        if (target.exists()) continue
+                        val bytes = JSONObject(entry).toString().toByteArray(Charsets.UTF_8)
+                        if (bytes.size > FILE_LIMIT) continue
+                        val pending = File(root, target.name + ".pending")
+                        FileOutputStream(pending).use { it.write(bytes); it.fd.sync() }
+                        check(pending.renameTo(target))
+                    }
+                    pruneHistory()
+                    historyUnavailable = false
+                }
+            } catch (_: Exception) { historyUnavailable = true }
         }
-        return result
     }
+
+    private fun historyFiles() = root.listFiles()?.filter {
+        historyPattern.matches(it.name) && it.isFile && it.length() <= FILE_LIMIT &&
+            it.canonicalFile.parentFile == root.canonicalFile
+    }?.sortedBy { it.name.split('-')[1].toLongOrNull() ?: 0 }.orEmpty()
+
+    private fun pruneHistory() {
+        val cutoff = maxOf(preferences.getLong("clearedAt", 0), now() - RETENTION_MS)
+        val files = historyFiles()
+        files.forEachIndexed { index, file ->
+            val stamp = file.name.split('-')[1].toLongOrNull() ?: 0
+            if (stamp <= cutoff || index < files.size - 12) file.delete()
+        }
+    }
+
+    private fun JSONObject.toMap(): Map<String, Any> = keys().asSequence().associateWith { get(it) }
 
     fun setEnabled(enabled: Boolean) {
         synchronized(lock) {
@@ -254,13 +321,18 @@ class DiagnosticRecorder(private val context: Context, private val now: () -> Lo
             // this feature was off when the user later turns it back on.
             if (enabled && !recording.get()) edit.putLong("clearedAt", now())
             check(edit.commit())
+            historyRevision++
             recording.set(enabled)
+            if (installed) nativeCrashes.setEnabled(enabled)
         }
+        if (enabled && installed) recoverAfterLaunch()
     }
 
     fun clear() {
         synchronized(lock) {
-            for (file in files()) check(file.delete() || !file.exists())
+            historyRevision++
+            nativeCrashes.clear()
+            for (file in files() + historyFiles()) check(file.delete() || !file.exists())
             check(preferences.edit().putLong("clearedAt", now()).commit())
             recent.clear()
             suppressed = 0

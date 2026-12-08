@@ -134,8 +134,16 @@ class PlaybackBridge internal constructor(
         }
     }
     fun action(token: String?, action: String?) {
+        val background = (context.applicationContext as? PlaybackServiceOwner)?.playbackBackground
+        if (token != null && token == background?.session && action != null) {
+            background.command(token, action)
+            return
+        }
         if (token != session || token == null || action !in setOf("rewind", "toggle", "forward")) return
         emit("action", mapOf("action" to action))
+    }
+    fun backgroundAction(token: String, action: String) {
+        if (token == session) emit("action", mapOf("action" to action))
     }
     private fun supportsPip(): Boolean = video && Build.VERSION.SDK_INT >= 26 &&
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -152,6 +160,7 @@ class PlaybackBridge internal constructor(
             when (call.method) {
                 "begin" -> {
                     require(current != null)
+                    (context.applicationContext as? PlaybackServiceOwner)?.playbackBackground?.stop()
                     if (session != null) restoreWindow()
                     session = token
                     video = call.argument<Boolean>("video") ?: false
@@ -194,6 +203,12 @@ class PlaybackBridge internal constructor(
                     updateWindow()
                     result.success(null)
                 }
+                "backgroundPlayback" -> {
+                    val background = (context.applicationContext as? PlaybackServiceOwner)?.playbackBackground
+                    checkNotNull(background)
+                    background.update(token, call.argument<Boolean>("enabled") == true,
+                        call.argument<Boolean>("playing") == true, call.argument<String>("title").orEmpty(), result)
+                }
                 "brightness" -> {
                     require(current != null)
                     val value = call.argument<Number>("value")?.toFloat() ?: originalBrightness
@@ -220,6 +235,7 @@ class PlaybackBridge internal constructor(
                 "isPip" -> result.success(current != null && Build.VERSION.SDK_INT >= 26 && current.isInPictureInPictureMode)
                 "systemInsets" -> result.success(mapOf("systemInsets" to current?.let(::systemInsets)))
                 "end" -> {
+                    (context.applicationContext as? PlaybackServiceOwner)?.playbackBackground?.stop()
                     restoreWindow()
                     session = null; video = false; playing = false; fullscreen = false
                     result.success(null)

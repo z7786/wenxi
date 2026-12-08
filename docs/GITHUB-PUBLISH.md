@@ -58,3 +58,10 @@ Secrets 中另设 `ASTERLINK_CONTROL_URL`、`UMENG_APPKEY`；Variables 中设置
 每个平台附件包含各自产物的 `SHA256SUMS.txt`，由已有打包工具生成。下载多个平台时分目录保存校验文件，避免同名文件互相覆盖。验收记录写明 GitHub run URL、提交 SHA、版本、对应平台结果和安装测试；只引用同一次提交的构建结果。本机仍有未提交修改时，远端旧提交的绿灯不能证明这些修改已通过。
 
 手动运行时可将 `targets` 选择为 `android`，仅构建 Android ARM64；选择 `android-windows` 则构建 Android ARM64 与 Windows x64。默认 `all` 和标签触发仍包含 Windows ARM64。无论选择哪些目标，均须通过同一套源码检查与测试。
+
+
+## 故障符号归档
+
+Android、Windows 和 iOS 的构建脚本生成 Dart `--split-debug-info`（不启用混淆）。发布/CI 构建额外运行 `tool/archive-symbols.py`，将匹配的 Dart symbols、Android 原生符号及映射、Windows PDB、iOS dSYM 保存为独立 `symbols-*` artifact，保留 90 天，不加入安装包或公开 release assets。发布维护者应在过期前将所发布版本符号归档到长期保管位置。
+
+归档 `build.json` 包含应用版本、提交 SHA、工作区修改标记、run/attempt 和符号/二进制 SHA-256；诊断日志中的构建身份用于关联同一次构建。预编译 Flutter、libmpv 等第三方库未必附完整符号，必须另按其版本和 build ID 取得，不能承诺所有三方帧都能解析源码行。Windows 安装包同时保留独立的 `asterlink_crash_helper.exe`，辅助程序失效不应阻断主程序启动。GitHub 的 Windows x64 构建后额外执行真实独立进程崩溃测试，ARM64 与 Apple 仍需目标设备验收。

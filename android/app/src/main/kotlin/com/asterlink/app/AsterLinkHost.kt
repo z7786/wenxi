@@ -5,7 +5,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 
 /** Kept alive by the foreground service when the Activity is detached. */
-class AsterLinkHost : Application(), DownloadServiceOwner, AppKeepAliveOwner, CastServiceOwner {
+class AsterLinkHost : Application(), DownloadServiceOwner, AppKeepAliveOwner, CastServiceOwner, PlaybackServiceOwner {
+    override lateinit var playbackBackground: PlaybackBackground
+        private set
     override val downloadKeepAlive: DownloadKeepAlive get() = bridge.downloadKeepAlive
     override lateinit var appKeepAlive: AppKeepAlive
         private set
@@ -40,6 +42,9 @@ class AsterLinkHost : Application(), DownloadServiceOwner, AppKeepAliveOwner, Ca
         analytics.attach(engine.dartExecutor.binaryMessenger)
         bridge = NativeBridge(this, engine)
         playback = PlaybackBridge(this, engine)
+        playbackBackground = PlaybackBackground(this, playback::backgroundAction) {
+            diagnostics.record("player.background_service", it)
+        }
         casting = CastBridge(this, engine, onActiveChanged = playback::setCasting) { event, error -> diagnostics.record(event, error) }
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
     }

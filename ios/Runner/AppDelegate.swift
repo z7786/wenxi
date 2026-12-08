@@ -5,6 +5,7 @@ import AsterLinkCore
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let coreQueue = DispatchQueue(label: "com.asterlink.app.download")
+  private let diagnostics = AppleDiagnostics()
   private var originalBrightness: CGFloat?
   private lazy var documents = AppleDocuments()
   private var scanner: AppleQrScanner?
@@ -13,6 +14,7 @@ import AsterLinkCore
   private var pendingOpens = [[String: Any]]()
   private var recentOpens = [String: TimeInterval]()
   private let playbackVolume = ApplePlaybackVolume()
+  private let backgroundPlayback = AppleBackgroundPlayback()
   private let externalPlayer = AppleExternalPlayer()
   private var playbackSession = ""
   private var playbackChannel: FlutterMethodChannel?
@@ -20,6 +22,7 @@ import AsterLinkCore
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    diagnostics.start()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -38,6 +41,7 @@ import AsterLinkCore
     native.setMethodCallHandler { [weak self] call, result in
         guard let self else { result(FlutterMethodNotImplemented); return }
         let args = call.arguments as? [String: Any] ?? [:]
+        if self.diagnostics.handle(call, result: result) { return }
         if self.documents.handle(call, result: result) { return }
         if call.method == "openExternalPlayer" {
           self.externalPlayer.open(arguments: args, result: result)
@@ -105,6 +109,7 @@ import AsterLinkCore
           self.playbackSession = session
           if let channel = self.playbackChannel {
             self.playbackVolume.begin(session: session, channel: channel)
+            self.backgroundPlayback.begin(session: session, channel: channel)
           }
           self.externalPlayer.begin(session: session)
           UIApplication.shared.isIdleTimerDisabled = true
@@ -112,6 +117,14 @@ import AsterLinkCore
           values["pip"] = false
           values["brightness"] = Double(UIScreen.main.brightness)
           result(values)
+        case "backgroundPlayback":
+          do {
+            try self.backgroundPlayback.update(enabled: args["enabled"] as? Bool == true,
+              playing: args["playing"] as? Bool == true, title: args["title"] as? String ?? "")
+            result(nil)
+          } catch {
+            result(FlutterError(code: "playback", message: "无法启用后台播放，请返回应用后重试", details: nil))
+          }
         case "volume":
           self.playbackVolume.set((args["value"] as? NSNumber)?.doubleValue ?? .nan, session: session, result: result)
         case "brightness":
@@ -122,6 +135,7 @@ import AsterLinkCore
           self.originalBrightness = nil
           self.externalPlayer.cancel()
           self.playbackVolume.end()
+          self.backgroundPlayback.end()
           self.playbackSession = ""
           UIApplication.shared.isIdleTimerDisabled = false
           result(nil)

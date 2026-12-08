@@ -60,6 +60,16 @@ jobs:
         run: ./tool/build-ios.ps1
       - name: Inspect and package unsigned device app
         run: python tool/package-ios.py
+      - name: Archive device debug symbols before simulator build
+        run: python tool/archive-symbols.py --platform ios --architecture arm64
+      - name: Save device debug symbols separately
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: symbols-ios-${{ github.sha }}
+          path: .local/symbols/*.zip
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
       - name: Save unsigned device test package
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

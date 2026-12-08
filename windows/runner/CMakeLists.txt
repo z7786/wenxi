@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "player_image_bridge.cpp"
   "external_download_bridge.cpp"
   "native_diagnostics.cpp"
+  "crash_dump.cpp"
   "diagnostic_bridge.cpp"
   "gpu_preference.cpp"
   "gpu_preference_bridge.cpp"
@@ -50,8 +51,20 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "advapi32.lib")
-target_link_libraries(${BINARY_NAME} PRIVATE "wevtapi.lib" "shell32.lib" "ole32.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "wevtapi.lib" "shell32.lib" "ole32.lib" "dbghelp.lib")
+target_compile_options(${BINARY_NAME} PRIVATE $<$<CONFIG:Release>:/Zi>)
+target_link_options(${BINARY_NAME} PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL>)
+set_target_properties(${BINARY_NAME} PROPERTIES PDB_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/symbols")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+add_executable(asterlink_crash_helper WIN32 crash_helper_main.cpp crash_dump.cpp)
+target_compile_features(asterlink_crash_helper PRIVATE cxx_std_17)
+target_compile_definitions(asterlink_crash_helper PRIVATE UNICODE _UNICODE NOMINMAX)
+target_compile_options(asterlink_crash_helper PRIVATE /W4 /WX /EHsc /utf-8 $<$<CONFIG:Release>:/Zi>)
+target_link_options(asterlink_crash_helper PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL>)
+target_link_libraries(asterlink_crash_helper PRIVATE dbghelp shell32)
+set_target_properties(asterlink_crash_helper PROPERTIES PDB_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/symbols")
+add_dependencies(${BINARY_NAME} asterlink_crash_helper)

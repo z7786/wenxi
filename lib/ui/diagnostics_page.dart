@@ -35,6 +35,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   late final note = TextEditingController();
   late List<LogEntry> entries;
   bool errorsOnly = true, working = false;
+  bool includeCrashDumps = false;
   String? lastSavedPath;
   DiagnosticLog get log => widget.bundle.log;
   String get exportName =>
@@ -60,7 +61,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     try {
       final bytes = await busy(
         context,
-        () => widget.bundle.build(note: note.text),
+        () => widget.bundle.build(
+          note: note.text,
+          includeCrashDumps: includeCrashDumps,
+        ),
         label: '正在整理日志…',
       );
       if (bytes == null || !mounted) return;
@@ -97,7 +101,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     try {
       final bytes = await busy(
         context,
-        () => widget.bundle.build(note: note.text),
+        () => widget.bundle.build(
+          note: note.text,
+          includeCrashDumps: includeCrashDumps,
+        ),
         label: '正在整理日志…',
       );
       if (bytes == null || !mounted) return;
@@ -197,7 +204,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  '反馈错误建议先清空当前日志再去复现错误导出最新日志',
+                  '闪退后请重新打开应用并导出日志，先保留故障记录；需要重新复现时，可在导出后清空旧日志。',
                   style: TextStyle(fontWeight: FontWeight.w600, height: 1.6),
                 ),
               ),
@@ -208,7 +215,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           key: const Key('diagnostics-enabled'),
           contentPadding: EdgeInsets.zero,
           title: const Text('自动记录日志'),
-          subtitle: const Text('仅保存在本机，最近 7 天自动轮换，最多约 6 MB'),
+          subtitle: const Text('仅保存在本机，最近 7 天按容量上限自动轮换；崩溃报告单独保存'),
           value: log.enabled,
           onChanged: working
               ? null
@@ -243,6 +250,17 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           ),
         ),
         const SizedBox(height: 8),
+        if (Platform.isWindows)
+          CheckboxListTile(
+            key: const Key('diagnostics-include-dumps'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('附带崩溃转储'),
+            subtitle: const Text('用于定位原生闪退，可能包含内存中的链接或账号信息；仅分享给可信的排查人员。'),
+            value: includeCrashDumps,
+            onChanged: working
+                ? null
+                : (value) => setState(() => includeCrashDumps = value == true),
+          ),
         FilledButton.icon(
           key: const Key('diagnostics-export'),
           onPressed: working ? null : export,

@@ -39,7 +39,7 @@ try {
         $sdkRoot = Split-Path -Parent (Split-Path -Parent (Get-Command $Flutter -ErrorAction Stop).Source)
         Invoke-AsterLinkTool -Command 'python' -Arguments @((Join-Path $PSScriptRoot 'prepare-windows-arm64-lock.py'), '--root', $projectPath, '--sdk', $sdkRoot) -Failure 'Pinned ARM64 SDK dependency preparation failed'
     }
-    $windowsArguments = @('build', 'windows', '--release', '--no-pub')
+    $windowsArguments = @('build', 'windows', '--release', '--no-pub', "--split-debug-info=build/symbols/windows-$Architecture")
     if ($Architecture -eq 'arm64' -and $env:PROCESSOR_ARCHITECTURE -ne 'ARM64') {
         $helpOutput = @(& $Flutter build windows --help 2>&1)
         if ($LASTEXITCODE -ne 0 -or ($helpOutput -join "`n") -notmatch '--target-platform') {

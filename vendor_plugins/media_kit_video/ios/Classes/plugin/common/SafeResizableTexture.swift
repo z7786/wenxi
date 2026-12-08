@@ -11,7 +11,7 @@ public class SafeResizableTexture:
   ResizableTextureProtocol
 {
   private let lock = NSRecursiveLock()
-  private let child: ResizableTextureProtocol
+  private var child: ResizableTextureProtocol?
 
   init(_ child: ResizableTextureProtocol) {
     self.child = child
@@ -19,18 +19,29 @@ public class SafeResizableTexture:
 
   public func resize(_ size: CGSize) {
     return locked {
-      return child.resize(size)
+      child?.resize(size)
     }
   }
 
   public func render(_ size: CGSize) {
     return locked {
-      return child.render(size)
+      child?.render(size)
     }
   }
 
   public func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
-    return child.copyPixelBuffer()
+    return locked { child?.copyPixelBuffer() }
+  }
+
+  public func finishRendering() {
+    locked { child?.finishRendering() }
+  }
+
+  public func replace(_ make: () -> ResizableTextureProtocol) {
+    locked {
+      child = nil // Dispose the old mpv render context before creating another.
+      child = make()
+    }
   }
 
   private func locked<T>(do block: () -> T) -> T {

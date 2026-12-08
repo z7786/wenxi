@@ -161,6 +161,22 @@ abstract class PlaybackBackend extends ChangeNotifier {
 }
 
 class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
+  static Player _createPlayer(bool video) {
+    DiagnosticLog.checkpoint(
+      'player.native_create.begin',
+      fields: {'video': video},
+    );
+    final player = Player(
+      configuration: PlayerConfiguration(
+        title: '文析助手',
+        bufferSize: 16 * 1024 * 1024,
+        libass: video,
+      ),
+    );
+    DiagnosticLog.checkpoint('player.native_create.end');
+    return player;
+  }
+
   MediaKitBackend({
     required bool video,
     bool hardwareAcceleration = true,
@@ -170,15 +186,7 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
     this.downloadSnapshot,
   }) : _hardwareAcceleration = hardwareAcceleration,
        subtitleFonts = subtitleFonts ?? SubtitleFontStore.shared,
-       player =
-           player ??
-           Player(
-             configuration: PlayerConfiguration(
-               title: '文析助手',
-               bufferSize: 16 * 1024 * 1024,
-               libass: video,
-             ),
-           ) {
+       player = player ?? _createPlayer(video) {
     WidgetsBinding.instance.addObserver(this);
     _activeInstances.add(_instanceId);
     if (video) {
@@ -518,6 +526,10 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
 
   @override
   Future<void> initialize() => _initializing ??= () async {
+    DiagnosticLog.checkpoint(
+      'player.render_initialize.begin',
+      fields: {'instance': _instanceId},
+    );
     final watch = Stopwatch()..start();
     await _video?.platform.future;
     if (!_closing && rendersSubtitlesNatively) {
@@ -534,6 +546,10 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
       }
     }
     _initializedMs = watch.elapsedMilliseconds;
+    DiagnosticLog.checkpoint(
+      'player.render_initialize.end',
+      fields: {'instance': _instanceId, 'elapsedMs': _initializedMs},
+    );
   }();
 
   Future<void> _applySubtitleFont(SubtitleFont font) =>
@@ -1119,7 +1135,7 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
       );
     }
     if (_closing) return;
-    DiagnosticLog.event('player.transport', fields: diagnosticFields);
+    DiagnosticLog.checkpoint('player.transport', fields: diagnosticFields);
     notifyListeners();
     await player.open(
       Media(
@@ -1132,6 +1148,10 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
         extras: {'title': source.fileName},
       ),
       play: false,
+    );
+    DiagnosticLog.checkpoint(
+      'player.transport_opened',
+      fields: diagnosticFields,
     );
     if (!_closing) {
       _watchTransport();
@@ -1598,7 +1618,10 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
   Future<void> _close() async {
     final closeFields = diagnosticFields;
     if (_openWatch != null) {
-      DiagnosticLog.event('player.transport_closed', fields: diagnosticFields);
+      DiagnosticLog.checkpoint(
+        'player.transport_closed',
+        fields: {...diagnosticFields, 'phase': 'dispose_begin'},
+      );
     }
     _closing = true;
     WidgetsBinding.instance.removeObserver(this);
@@ -1625,7 +1648,7 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
             native.nativeDisposed.then(
               (_) {
                 _retiringInstances.remove(_instanceId);
-                DiagnosticLog.event(
+                DiagnosticLog.checkpoint(
                   'player.native_disposed',
                   fields: {...closeFields, ..._instanceCounts},
                 );
