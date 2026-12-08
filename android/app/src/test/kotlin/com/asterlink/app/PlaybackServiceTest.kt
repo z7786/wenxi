@@ -48,6 +48,8 @@ class PlaybackServiceTest {
     }.get()
     @Before fun setup() {
         app = RuntimeEnvironment.getApplication() as PlaybackTestApplication
+        // Config.NONE omits the signature permission merged by AndroidX Core.
+        shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         app.playbackBackground = PlaybackBackground(app, { token, action -> commands.add(token to action) })
     }
     @After fun cleanup() {
