@@ -93,19 +93,30 @@ class _DownloadsPageState extends State<DownloadsPage>
         : tasks.where((task) => downloadFolder(task)?.id == folderId).toList();
   }
 
+  void _syncRefreshTimer() {
+    if (widget.active) {
+      _refreshTimer ??= Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => _checkFiles(),
+      );
+    } else {
+      _refreshTimer?.cancel();
+      _refreshTimer = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.services.downloads.addListener(_downloadsChanged);
     files.addListener(_pruneSelection);
-    _refreshTimer = Timer.periodic(
-      const Duration(seconds: 30),
-      (_) => _checkFiles(),
-    );
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _checkFiles(force: widget._completedFiles == null),
-    );
+    _syncRefreshTimer();
+    if (widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _checkFiles(force: widget._completedFiles == null),
+      );
+    }
   }
 
   void _downloadsChanged() {
@@ -181,8 +192,10 @@ class _DownloadsPageState extends State<DownloadsPage>
     if (!widget.active && oldWidget.active) {
       _selected.clear();
       _setSelecting(false);
+      _syncRefreshTimer();
     }
     if (widget.active && !oldWidget.active) {
+      _syncRefreshTimer();
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _checkFiles(force: true),
       );
@@ -219,12 +232,14 @@ class _DownloadsPageState extends State<DownloadsPage>
   };
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([
-      widget.services.downloads,
-      widget.services.store,
-      widget.services.downloadShutdown,
-      files,
-    ]),
+    animation: widget.active
+        ? Listenable.merge([
+            widget.services.downloads,
+            widget.services.store,
+            widget.services.downloadShutdown,
+            files,
+          ])
+        : const AlwaysStoppedAnimation<int>(0),
     builder: (context, _) {
       final manager = widget.services.downloads, all = _pageTasks;
       final inFolder = widget._folderId != null;
@@ -235,8 +250,19 @@ class _DownloadsPageState extends State<DownloadsPage>
       final concurrencyOptions = {1, 2, 3, 5, 8, 16, 32, concurrent}.toList()
         ..sort();
       final groups = List.generate(6, (_) => <DownloadTask>[]);
+      const labels = ['全部', '进行中', '已完成', '失败', '文件异常'];
+      final counts = List.filled(labels.length, 0);
+      final seen = List.generate(labels.length, (_) => <DownloadFolderGroup>{});
       for (final task in all) {
-        if (!accepts(task, filter)) continue;
+        final folder = foldersByTask[task.id];
+        var visible = false;
+        for (var i = 0; i < labels.length; i++) {
+          if (!accepts(task, i)) continue;
+          // Each folder contributes at most one row to each matching filter.
+          if (folder == null || seen[i].add(folder)) counts[i]++;
+          if (filter == i) visible = true;
+        }
+        if (!visible) continue;
         final rank = switch (task.status) {
           DownloadStatus.running => 0,
           DownloadStatus.pending => 1,
@@ -277,14 +303,7 @@ class _DownloadsPageState extends State<DownloadsPage>
           children: [
             TransferFilterBar(
               entries: [
-                for (var i = 0; i < 5; i++)
-                  (
-                    ['全部', '进行中', '已完成', '失败', '文件异常'][i],
-                    {
-                      for (final task in all)
-                        if (accepts(task, i)) foldersByTask[task.id] ?? task,
-                    }.length,
-                  ),
+                for (var i = 0; i < labels.length; i++) (labels[i], counts[i]),
               ],
               selected: filter,
               keyPrefix: 'download-filter',

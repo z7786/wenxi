@@ -109,6 +109,7 @@ void main() {
     bool blockedInspection = false,
     bool unfinishedSavedFile = false,
     bool folderDownload = false,
+    bool includeSecondInFolder = false,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -130,6 +131,8 @@ void main() {
         ('paused', '待续传的资料.zip', DownloadStatus.paused, 2),
         ('failed', '等待重试的文件.zip', DownloadStatus.failed, 1),
       ]) {
+        final grouped =
+            folderDownload && (includeSecondInFolder || id != 'completed-b');
         String? savedPath;
         if (status == DownloadStatus.completed ||
             unfinishedSavedFile && status == DownloadStatus.failed) {
@@ -149,14 +152,12 @@ void main() {
               fileName: name,
               source: {'platform': 'Quark'},
               expectedSize: 4,
-              relativePath: !folderDownload || id == 'completed-b'
+              relativePath: !grouped
                   ? ''
                   : id == 'failed'
                   ? '旅行回忆/附加资料'
                   : '旅行回忆',
-              folderBatchId: folderDownload && id != 'completed-b'
-                  ? 'trip-batch'
-                  : '',
+              folderBatchId: grouped ? 'trip-batch' : '',
             ),
             createdAt: createdAt,
             status: status,
@@ -266,6 +267,25 @@ void main() {
     trail: const [('root', '全部文件'), ('season', '旅行回忆 · 第二季')],
     scrollOffset: 420,
   );
+
+  testWidgets('Filters count a folder only once per matching status', (
+    tester,
+  ) async {
+    await render(tester, folderDownload: true, includeSecondInFolder: true);
+    expect(find.text('已完成 1'), findsOneWidget);
+    expect(find.text('失败 1'), findsOneWidget);
+    await tester.tap(find.text('已完成 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(
+        const ValueKey<(String, Object)>(('download-folder', 'trip-batch')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('已完成 2'), findsOneWidget);
+    expect(row('completed-a'), findsOneWidget);
+    expect(row('completed-b'), findsOneWidget);
+  });
 
   testWidgets('A folder shows combined progress and opens its own file list', (
     tester,
