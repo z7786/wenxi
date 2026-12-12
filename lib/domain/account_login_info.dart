@@ -33,7 +33,7 @@ class AccountLoginInfo {
       ? '复制登录信息'
       : '复制 Token';
   String get method => field('webdavUrl') != null
-      ? 'WebDAV 连接'
+      ? '${field('webdavUrl')!.label.split(' ').first} 连接'
       : hasCookie
       ? preferredKey == 'cookie' &&
                 !fields.any((f) => f.key.toLowerCase().contains('token'))
@@ -52,9 +52,13 @@ class AccountLoginInfo {
     String legacyAccessToken = '',
   }) {
     if (credential == null) return AccountLoginInfo._(const [], null);
-    if (platform == CloudPlatform.webdav) {
+    if (platform.isNetworkStorage) {
       return AccountLoginInfo._([
-        AccountLoginField('webdavUrl', 'WebDAV 目录地址', credential.primary),
+        AccountLoginField(
+          'webdavUrl',
+          '${platform.shortName} 目录地址',
+          credential.primary,
+        ),
         if (credential.field('username').isNotEmpty)
           AccountLoginField('username', '用户名', credential.field('username')),
       ], 'webdavUrl');

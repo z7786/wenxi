@@ -18,7 +18,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** Keeps selected document URIs readable without copying large files to cache. */
-class LanFiles(private val context: Context) {
+class LanFiles(private val context: Context, private val pickRequestCode: Int = 838) {
     private val readers = ConcurrentHashMap<String, InputStream>()
     private var picker: MethodChannel.Result? = null
     private var multicast: WifiManager.MulticastLock? = null
@@ -38,7 +38,7 @@ class LanFiles(private val context: Context) {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            }, PICK_FILES)
+            }, pickRequestCode)
         } catch (_: Exception) {
             picker = null
             result.error("lan", "无法打开系统文件选择器", null)
@@ -46,7 +46,7 @@ class LanFiles(private val context: Context) {
     }
 
     fun activityResult(request: Int, resultCode: Int, data: Intent?): Boolean {
-        if (request != PICK_FILES) return false
+        if (request != pickRequestCode) return false
         val pending = picker ?: return true
         picker = null
         if (resultCode != Activity.RESULT_OK || data == null) {
@@ -56,7 +56,9 @@ class LanFiles(private val context: Context) {
         val uris = LinkedHashSet<Uri>()
         data.data?.let(uris::add)
         data.clipData?.let { clip ->
-            for (i in 0 until minOf(clip.itemCount, MAX_FILES + 1)) uris.add(clip.getItemAt(i).uri)
+            for (i in 0 until minOf(clip.itemCount, MAX_FILES + 1)) {
+                clip.getItemAt(i).uri?.let(uris::add)
+            }
         }
         if (uris.size > MAX_FILES) {
             pending.error("lan", "一次最多选择 10000 个文件", null)
@@ -70,7 +72,7 @@ class LanFiles(private val context: Context) {
         return true
     }
 
-    fun stat(location: String): Map<String, Any> {
+    fun stat(location: String, includeMime: Boolean = false): Map<String, Any> {
         val uri = Uri.parse(location)
         if (uri.scheme != "content") {
             val file = localFile(location)
@@ -97,7 +99,9 @@ class LanFiles(private val context: Context) {
         }
         if (size < 0) context.contentResolver.openFileDescriptor(uri, "r")?.use { size = it.statSize }
         require(name.isNotBlank() && size >= 0) { "文件提供器未返回有效文件信息，请换一个位置选择" }
-        return mapOf("name" to name, "size" to size, "modifiedAt" to modified)
+        val info = mutableMapOf<String, Any>("name" to name, "size" to size, "modifiedAt" to modified)
+        if (includeMime) context.contentResolver.getType(uri)?.let { info["mimeType"] = it }
+        return info
     }
 
     fun checkDirectory(location: String) {
@@ -300,7 +304,6 @@ class LanFiles(private val context: Context) {
     }
 
     companion object {
-        private const val PICK_FILES = 838
         private const val MAX_FILES = 10000
     }
 }

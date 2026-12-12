@@ -1,7 +1,10 @@
 package com.asterlink.app
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
@@ -9,13 +12,16 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import io.flutter.plugin.common.MethodChannel
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
@@ -94,6 +100,48 @@ class LanFilesTest {
     @After fun cleanup() {
         files.network(false)
         root.deleteRecursively()
+    }
+
+    @Test fun uploadPickerReturnsDistinctReadOnlyDocumentsWithoutCreatingCacheFiles() {
+        val app = RuntimeEnvironment.getApplication()
+        val uploadFiles = LanFiles(app, pickRequestCode = 839)
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val before = app.cacheDir.list()!!.toSet()
+        val replies = arrayListOf<Any?>()
+        val result = object : MethodChannel.Result {
+            override fun success(value: Any?) { replies.add(value) }
+            override fun error(code: String, message: String?, details: Any?) {
+                fail("$code: $message")
+            }
+            override fun notImplemented() { fail("Picker not implemented") }
+        }
+        try {
+            uploadFiles.pick(activity, result)
+            val request = shadowOf(activity).nextStartedActivityForResult
+            assertEquals(839, request.requestCode)
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.intent.action)
+            assertTrue(request.intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                request.intent.flags)
+            assertFalse(files.activityResult(request.requestCode, Activity.RESULT_OK, null))
+            val other = Uri.withAppendedPath(contentUri, "other")
+            val data = Intent().setData(contentUri).apply {
+                clipData = ClipData.newRawUri("files", contentUri).apply { addItem(ClipData.Item(other)) }
+            }
+            assertTrue(uploadFiles.activityResult(request.requestCode, Activity.RESULT_OK, data))
+            assertEquals(listOf(listOf(contentUri.toString(), other.toString())), replies)
+            assertEquals("application/octet-stream", uploadFiles.stat(contentUri.toString(), includeMime = true)["mimeType"])
+            assertEquals(before, app.cacheDir.list()!!.toSet())
+            assertArrayEquals(payload, sample.readBytes())
+
+            uploadFiles.pick(activity, result)
+            val next = shadowOf(activity).nextStartedActivityForResult
+            assertTrue(uploadFiles.activityResult(next.requestCode, Activity.RESULT_CANCELED, null))
+            assertEquals(emptyList<String>(), replies.last())
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test fun documentUriCanBeReadAndResumedWithoutCopyingToCache() {

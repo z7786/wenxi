@@ -63,7 +63,7 @@ void main() {
       ]);
       expect(
         restored.cloudPriority.toSet(),
-        CloudPlatform.values.where((p) => p != CloudPlatform.webdav).toSet(),
+        CloudPlatform.values.where((p) => !p.isNetworkStorage).toSet(),
       );
     },
   );

@@ -48,6 +48,14 @@ BrowseSession _share(CloudPlatform platform) => BrowseSession(
 );
 Credential _credential(CloudPlatform platform, {int revision = 42}) =>
     Credential(platform.label, switch (platform) {
+      CloudPlatform.ftp || CloudPlatform.smb => {
+        'primary': platform == CloudPlatform.ftp
+            ? 'ftp://fixture.invalid/'
+            : 'smb://fixture.invalid/share/',
+        'authType': platform.name,
+        'rememberPassword': 'true',
+        'sessionId': 'fixture-session',
+      },
       CloudPlatform.webdav => {
         'primary': 'https://fixture.example/dav/',
         'authType': 'webdav',
@@ -183,7 +191,7 @@ void main() {
               (platform) =>
                   platform.requiresAccount &&
                   platform != CloudPlatform.github &&
-                  platform != CloudPlatform.webdav,
+                  !platform.isNetworkStorage,
             )
             .toSet(),
       );
@@ -194,8 +202,8 @@ void main() {
     });
 
     for (final platform in CloudPlatform.values.where(
-      // The WebDAV transport is exercised against loopback HTTP in webdav_test.
-      (p) => p.requiresAccount && p != CloudPlatform.webdav,
+      // Server protocols use their own HTTP/socket fixtures, not FakeHttp.
+      (p) => p.requiresAccount && !p.isNetworkStorage,
     )) {
       test(
         '${platform.key} personal browsing does not depend on quota availability',
@@ -271,11 +279,15 @@ void main() {
         final vault = Vault(StateStore.memory()),
             old = _credential(CloudPlatform.quark);
         await vault.putCredential(CloudPlatform.quark, old);
-        final http = FakeHttp(
-          (r) => r.uri.path.endsWith('/config')
-              ? _cookieResult({}, 'refreshed')
-              : _downloadResult('final'),
-        );
+        final http = FakeHttp((r) {
+          if (r.uri.path.endsWith('/config')) {
+            return _cookieResult({}, 'refreshed');
+          }
+          if (r.uri.path.endsWith('/chat/conv/list')) {
+            return _cookieResult({'conversations': []});
+          }
+          return _downloadResult('final');
+        });
         final connector = QuarkConnector(
           http,
           store: vault,
@@ -311,6 +323,8 @@ void main() {
         var polls = 0;
         final http = FakeHttp((r) {
           switch (r.uri.path) {
+            case '/1/clouddrive/chat/conv/list':
+              return _cookieResult({'conversations': []});
             case '/1/clouddrive/file/sort':
               expect(r.uri.queryParameters['fetch_all_file'], '1');
               expect(r.uri.queryParameters['_fetch_sub_dirs'], '0');

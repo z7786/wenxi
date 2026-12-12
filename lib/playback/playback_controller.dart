@@ -10,6 +10,7 @@ import '../data/playback_store.dart';
 import '../domain/models.dart';
 import '../domain/playback.dart';
 import '../domain/playback_folder.dart';
+import '../domain/playback_source.dart';
 import 'media_backend.dart';
 import 'playlist_order.dart';
 import 'playback_sleep_timer.dart';
@@ -59,12 +60,14 @@ class _Session {
       nativeClosed = false,
       failurePaused = false,
       playRequested = false;
-  bool subtitleSearchStarted = false;
+  bool subtitleSearchStarted = false, restoringTracks = false;
+  Object? restoredTracks;
   Future<void>? automaticSubtitleLoad;
   bool aheadAttempted = false;
   int errorRevision = 0;
   final metadataReady = Completer<void>();
   final subtitleGate = AsyncGate();
+  final audioGate = AsyncGate();
   VideoGeometry? geometry;
   PlayerState? castBookmark;
   PlayerState? pipBookmark;
@@ -191,6 +194,14 @@ class PlaybackController extends ChangeNotifier {
   PlaybackSleepMode _sleepMode = PlaybackSleepMode.off;
   int _sleepRevision = 0;
   String? get folderKey => playbackFolder(current);
+  // Android MediaStore and opaque document URIs do not expose a directory.
+  // Keep their local brightness without inventing a shared folder identity
+  // for playlist order, subtitles or cloud account preferences.
+  String? get brightnessKey =>
+      folderKey ??
+      (current.source?.kind == PlaybackSourceKind.local
+          ? playbackKey(['local-brightness-v1'])
+          : null);
   bool get remembersFolder => history.remembersFolder(folderKey);
   int index, _generation = 0;
   bool loading = false, closed = false, boosting = false, _background = false;
@@ -207,6 +218,7 @@ class PlaybackController extends ChangeNotifier {
   double get subtitleDelay => _selection?.subtitleDelay ?? 0;
   double get audioDelay => _selection?.audioDelay ?? 0;
   PlaybackSelection? _selection;
+  Json _playlistTracks = {};
   Duration resumedFrom = Duration.zero;
   _Session? _session;
   RequestScope? _scope;
@@ -488,7 +500,13 @@ class PlaybackController extends ChangeNotifier {
         ? null
         : _selection;
     if (_selection?.key != entries[next].key) {
-      _selection = PlaybackSelection(entries[next].key);
+      final nextFolder = playbackFolder(entries[next]);
+      _selection = PlaybackSelection(entries[next].key)
+        ..restoreRemembered(
+          nextFolder == null
+              ? _playlistTracks
+              : history.trackSelectionFor(nextFolder),
+        );
     }
     final selection = _selection!;
     sourceProgress.clear();
@@ -961,14 +979,32 @@ class PlaybackController extends ChangeNotifier {
   }
 
   Future<void> _restoreSelection(_Session session) async {
+    if (session.restoringTracks) return;
+    session.restoringTracks = true;
+    session.restoredTracks = session.backend.state.tracks;
     final selection = session.selection, backend = session.backend;
     final audio = selection.audioFor(backend.state.tracks);
     final subtitle = selection.subtitleFor(backend.state.tracks);
+    final audioRevision = selection.audioRevision;
+    final subtitleRevision = selection.subtitleRevision;
     try {
-      if (audio != null) await backend.setAudioTrack(audio);
+      if (audio != null) {
+        await session.audioGate.run(() async {
+          if (!_current(session) || audioRevision != selection.audioRevision) {
+            return;
+          }
+          await backend.setAudioTrack(audio);
+        });
+      }
       if (!_current(session)) return;
       if (preferences.subtitles && subtitle != null) {
-        await backend.setSubtitleTrack(subtitle);
+        await session.subtitleGate.run(() async {
+          if (!_current(session) ||
+              subtitleRevision != selection.subtitleRevision) {
+            return;
+          }
+          await backend.setSubtitleTrack(subtitle);
+        });
       }
       if (!_current(session)) return;
       if (selection.audioDelay != 0) {
@@ -991,6 +1027,13 @@ class PlaybackController extends ChangeNotifier {
           session: session,
         ),
       );
+    } finally {
+      session.restoringTracks = false;
+      if (_current(session) &&
+          !session.initializing &&
+          !identical(session.restoredTracks, backend.state.tracks)) {
+        unawaited(_restoreSelection(session));
+      }
     }
   }
 
@@ -1328,6 +1371,13 @@ class PlaybackController extends ChangeNotifier {
       if (!session.metadataReady.isCompleted) session.metadataReady.complete();
     }
     final state = session.backend.state;
+    if (!session.initializing &&
+        !session.restoringTracks &&
+        !identical(session.restoredTracks, state.tracks) &&
+        (session.selection.audio != null ||
+            session.selection.subtitle != null)) {
+      unawaited(_restoreSelection(session));
+    }
     if (state.duration > Duration.zero && resumedFrom >= state.duration) {
       resumedFrom = Duration.zero;
       unawaited(_command((backend) => backend.seek(Duration.zero)));
@@ -1847,10 +1897,24 @@ class PlaybackController extends ChangeNotifier {
   Future<void> setAudioTrack(AudioTrack track) async {
     final session = _session;
     if (session == null) return;
-    await _command((backend) async {
-      await backend.setAudioTrack(track);
-      if (_current(session)) session.selection.audio = track;
-    });
+    final revision = ++session.selection.audioRevision;
+    await _command(
+      (backend) => session.audioGate.run(() async {
+        if (!_current(session) || revision != session.selection.audioRevision) {
+          return;
+        }
+        await backend.setAudioTrack(track);
+        if (_current(session) && revision == session.selection.audioRevision) {
+          session.selection.audio = track;
+          session.selection.rememberAudio(track, backend.state.tracks);
+          _playlistTracks = session.selection.remembered;
+          await history.saveTrackSelection(
+            playbackFolder(session.entry),
+            session.selection.remembered,
+          );
+        }
+      }),
+    );
   }
 
   Future<void> setSubtitleTrack(SubtitleTrack track) async {
@@ -1871,6 +1935,12 @@ class PlaybackController extends ChangeNotifier {
         }
         session.selection.subtitle = track;
         session.selection.cloudSubtitleId = null;
+        session.selection.rememberSubtitle(track, backend.state.tracks);
+        _playlistTracks = session.selection.remembered;
+        await history.saveTrackSelection(
+          playbackFolder(session.entry),
+          session.selection.remembered,
+        );
         await updatePreferences(
           preferences.copyWith(subtitles: track.id != 'no'),
         );

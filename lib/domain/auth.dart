@@ -187,7 +187,7 @@ class LoginCredentials {
   static String? savedCookie(CloudPlatform platform, Credential? credential) {
     if (credential == null ||
         platform == CloudPlatform.github ||
-        platform == CloudPlatform.webdav) {
+        platform.isNetworkStorage) {
       return null;
     }
     final primary =
@@ -492,6 +492,7 @@ class LoginCredentials {
   }
 
   static String hint(CloudPlatform p) => switch (p) {
+    CloudPlatform.ftp || CloudPlatform.smb => '请在服务器连接页填写地址、用户名和密码',
     CloudPlatform.webdav => '请在 WebDAV 连接页填写服务器目录地址、用户名和登录密码',
     CloudPlatform.github => '请粘贴 GitHub 个人访问令牌；管理文件需要所选仓库的 Contents 读写权限',
     CloudPlatform.pikpak =>

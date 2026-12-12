@@ -104,6 +104,8 @@ class _Fixture {
       });
     }
     switch (r.uri.path) {
+      case '/1/clouddrive/chat/conv/list':
+        return _ok({'conversations': []});
       case '/1/clouddrive/config':
         return _ok({});
       case '/1/clouddrive/share/sharepage/token':
@@ -460,7 +462,7 @@ void main() {
         isA<AccountLoginRequired>().having(
           (error) => error.message,
           'message',
-          contains('游客不支持超过50MB'),
+          contains('游客不支持该文件下载'),
         ),
       ),
     );
@@ -647,7 +649,7 @@ void main() {
         isA<AccountLoginRequired>().having(
           (error) => error.message,
           'message',
-          '夸克游客不支持超过50MB文件下载，请登录夸克网盘再试',
+          '夸克游客不支持该文件下载，请登录夸克网盘并重新解析分享链接再下载',
         ),
       ),
     );
@@ -914,7 +916,7 @@ void main() {
           isA<AppException>().having(
             (e) => e.message,
             'message',
-            '网盘空间不足，可尝试打开实用性功能的突破文件大小限制再试',
+            '网盘空间不足，请清理网盘空间后重试',
           ),
         ),
       );

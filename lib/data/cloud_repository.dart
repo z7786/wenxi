@@ -32,6 +32,7 @@ import 'providers/feijipan.dart';
 import 'providers/pikpak.dart';
 import 'providers/github.dart';
 import 'providers/webdav.dart';
+import 'providers/network_storage.dart';
 import 'providers/quark.dart';
 import 'providers/uc.dart';
 import 'providers/pan123.dart';
@@ -64,6 +65,7 @@ class CloudRepository {
     this.preparationRetries,
     this.retryWait,
     this.directShareDownloadEnabled,
+    bool Function()? quarkFastDownloadEnabled,
     QuarkTransferDevice? quarkTransferDevice,
     GitHubAcceleration Function()? githubAcceleration,
     ParserRuleHub? parserHub,
@@ -87,6 +89,8 @@ class CloudRepository {
     );
     connectors = {
       CloudPlatform.webdav: WebDavConnector(),
+      CloudPlatform.ftp: NetworkStorageConnector(CloudPlatform.ftp),
+      CloudPlatform.smb: NetworkStorageConnector(CloudPlatform.smb),
       CloudPlatform.github: GitHubConnector(
         http,
         acceleration: githubAcceleration,
@@ -107,6 +111,7 @@ class CloudRepository {
       CloudPlatform.quark: QuarkConnector(
         http,
         transferDevice: quarkTransferDevice,
+        fastDownloadEnabled: quarkFastDownloadEnabled,
         store: vault,
         stageCleanup: _stageCleanup,
         directShareDownloadEnabled: directShareDownloadEnabled == null
@@ -660,24 +665,41 @@ class CloudRepository {
   Future<void> saveShare(
     BrowseSession session,
     List<CloudFile> files,
-    String target,
-  ) => withSession(session, () async {
+    String target, {
+    BrowseSession? destination,
+  }) => withSession(destination ?? session, () async {
+    RequestScope.checkpoint();
+    ensureAvailable(session.platform);
+    if (destination != null) {
+      require(
+        destination.platform == session.platform &&
+            destination.mode == BrowseMode.personal &&
+            destination.accountId?.isNotEmpty == true,
+        '转存目标账号信息缺失，请重新选择目录',
+      );
+    }
     final provider = connector(session.platform),
         account = credential(session.platform);
-    if (!PublicShareRoute.uses(session) ||
-        session.platform == CloudPlatform.baidu) {
-      return provider.saveShare(session, files, target, account);
+    final owner = _currentId(session.platform);
+    final changedOwner = destination != null && session.accountId != owner;
+    final ownedShare = session.withAccount(owner);
+    if (!changedOwner &&
+        (!PublicShareRoute.uses(session) ||
+            session.platform == CloudPlatform.baidu)) {
+      _checkAccount(session.platform, account);
+      return provider.saveShare(ownedShare, files, target, account);
     }
     final link = session.sourceLink;
     require(link != null, '原分享信息缺失，请重新解析');
     final native = QuarkShareTransfer.inherit(
       session,
       await provider.openShare(link!, account),
-    );
+    ).withLink(link).withAccount(owner);
+    _checkAccount(session.platform, account);
     final parents = <String, Map<(String, bool), CloudFile>>{};
     final selected = <CloudFile>[];
     for (final file in files) {
-      final parent = file.parentId == session.rootId
+      final parent = file.parentId.isEmpty || file.parentId == session.rootId
           ? native.rootId
           : file.parentId;
       var entries = parents[parent];
@@ -697,6 +719,7 @@ class CloudRepository {
       selected.add(fresh!);
     }
     RequestScope.checkpoint();
+    _checkAccount(session.platform, account);
     await provider.saveShare(native, selected, target, account);
   });
 
@@ -1200,6 +1223,7 @@ class CloudRepository {
           )).copyWith(
             fileName: previous.fileName,
             relativePath: previous.relativePath,
+            folderBatchId: previous.folderBatchId,
           );
         },
         phase: previous.needsPreparation ? 'prepare' : 'refresh',
@@ -1339,14 +1363,19 @@ class CloudRepository {
     return (session: session, file: fresh!, siblings: files);
   }
 
-  Future<List<(CloudFile, String)>> collect(
+  Future<List<(CloudFile, String, String)>> collect(
     BrowseSession session,
     List<CloudFile> selected,
   ) async {
     ensureAvailable(session.platform);
-    final result = <(CloudFile, String)>[], visited = <String>{};
+    final result = <(CloudFile, String, String)>[], visited = <String>{};
     final watch = Stopwatch()..start();
-    Future<void> walk(CloudFile file, String relative, int depth) async {
+    Future<void> walk(
+      CloudFile file,
+      String relative,
+      int depth,
+      String folderBatchId,
+    ) async {
       RequestScope.checkpoint();
       require(depth <= 32 && result.length < 10000, '目录层级或文件数量过多，请分批下载');
       require(
@@ -1354,7 +1383,7 @@ class CloudRepository {
         '请先进入代码目录或发布附件列表再选择下载，也可下载仓库源码 ZIP',
       );
       if (!file.isDirectory) {
-        result.add((file, relative));
+        result.add((file, relative, folderBatchId));
         if (result.length % 128 == 0) await RequestScope.wait(Duration.zero);
         return;
       }
@@ -1363,12 +1392,12 @@ class CloudRepository {
       final directory = safeFileName(file.displayName);
       final next = relative.isEmpty ? directory : '$relative/$directory';
       for (final child in await list(session, id)) {
-        await walk(child, next, depth + 1);
+        await walk(child, next, depth + 1, folderBatchId);
       }
     }
 
     for (final file in selected) {
-      await walk(file, '', 0);
+      await walk(file, '', 0, file.isDirectory ? newId() : '');
     }
     DiagnosticLog.event(
       'download.files_collected',

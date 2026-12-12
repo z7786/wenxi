@@ -13,6 +13,37 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  test(
+    'picker cleanup only removes private UUID copies and keeps user files',
+    () async {
+      final root = await Directory.systemTemp.createTemp('picker-cleanup-');
+      addTearDown(() => root.delete(recursive: true));
+      final sources = UploadSources(
+        android: true,
+        ios: false,
+        temporaryDirectory: () async => root,
+      );
+      final copy = File(
+        '${root.path}/12345678-abcd-1234-abcd-123456789abc/movie.mkv',
+      );
+      await copy.parent.create();
+      await copy.writeAsString('cache');
+      final other = File('${root.path}/original.mkv');
+      await other.writeAsString('original');
+      final staging = File('${root.path}/backup-staging/payload');
+      await staging.parent.create();
+      await staging.writeAsString('backup');
+      await sources.releasePickedFile(other.path);
+      await sources.releasePickedFile(staging.path);
+      expect(await other.exists(), isTrue);
+      expect(await staging.exists(), isTrue);
+      await sources.releasePickedFile(copy.path);
+      expect(await copy.exists(), isFalse);
+      expect(await copy.parent.exists(), isFalse);
+      await sources.releasePickedFile(copy.path);
+    },
+  );
+
   for (final android in [true, false]) {
     final platform = android ? 'Android' : 'iOS';
     test(

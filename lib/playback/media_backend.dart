@@ -143,6 +143,7 @@ abstract class PlaybackBackend extends ChangeNotifier {
     required double height,
     required double bottom,
     int? backgroundColor,
+    int textColor = 0xffffff,
   }) async {}
   Future<void> setConnections(int value) async {}
   Future<void> setSegmentSizeMiB(int value) async {}
@@ -370,7 +371,7 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
   Timer? _renderTimer;
   bool _copyDecoder = false;
   final _diagnostics = PlaybackDiagnostics();
-  (double, double, double, int?)? _subtitlePresentation;
+  (double, double, double, int?, int)? _subtitlePresentation;
   Future<void>? _initializing;
   int? _initializedMs;
   Future<void>? _closeFuture;
@@ -1478,6 +1479,7 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
     required double height,
     required double bottom,
     int? backgroundColor,
+    int textColor = 0xffffff,
   }) => _propertyGate.run(() async {
     if (_closing || !rendersSubtitlesNatively || height <= 0) return;
     final next = (
@@ -1485,6 +1487,7 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
       height.roundToDouble(),
       (bottom * 100).roundToDouble(),
       backgroundColor,
+      textColor,
     );
     if (_subtitlePresentation == next) return;
     final native = player.platform;
@@ -1500,6 +1503,12 @@ class MediaKitBackend extends PlaybackBackend with WidgetsBindingObserver {
       // default. With background-box, shadow-offset is symmetric box padding,
       // not an offset copy of the text. ASS-authored styles remain intact.
       'sub-border-size': (720 / height).clamp(.1, 12).toStringAsFixed(2),
+      'sub-color': '#FF${textColor.toRadixString(16).padLeft(6, '0')}',
+      // Override only the ASS primary style color, preserving authored fonts,
+      // positioning and animation. Default white restores the authored style.
+      'sub-ass-style-overrides': textColor == 0xffffff
+          ? ''
+          : 'PrimaryColour=&H00${(textColor & 0xff).toRadixString(16).padLeft(2, '0')}${((textColor >> 8) & 0xff).toRadixString(16).padLeft(2, '0')}${((textColor >> 16) & 0xff).toRadixString(16).padLeft(2, '0')}',
       'sub-border-color': '#CC000000',
       'sub-border-style': backgroundColor == null
           ? 'outline-and-shadow'

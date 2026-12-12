@@ -31,7 +31,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
     private val heavyIo = Executors.newFixedThreadPool(3)
     private val fastIo = Executors.newFixedThreadPool(2)
     private val lanFiles = LanFiles(context)
-    private val uploadFiles = LanFiles(context)
+    private val uploadFiles = LanFiles(context, pickRequestCode = 839)
     private val lanQrScanner = LanQrScanner { activity }
     private val nativeWorker = Executors.newSingleThreadExecutor()
     private val externalWorker = Executors.newSingleThreadExecutor()
@@ -255,6 +255,10 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
             lanFiles.pick(activity, result)
             return
         }
+        if (call.method == "uploadPickFiles") {
+            uploadFiles.pick(activity, result)
+            return
+        }
         if (call.method == "lanScanQr" || call.method == "scanQr") {
             lanQrScanner.scan(result, parseShare = call.method == "scanQr")
             return
@@ -322,7 +326,8 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
                     }
                     "uploadScan" -> uploadFiles.scanUploadDirectory(call.argument<String>("path").orEmpty())
                     "uploadCheckDirectory" -> { uploadFiles.checkDirectory(call.argument<String>("path").orEmpty()); null }
-                    "uploadStat" -> uploadFiles.stat(call.argument<String>("path").orEmpty())
+                    "uploadStat" -> uploadFiles.stat(call.argument<String>("path").orEmpty(),
+                        includeMime = call.argument<Boolean>("includeMime") == true)
                     "uploadOpenRead" -> uploadFiles.open(call.argument<String>("path").orEmpty(), call.argument<Number>("offset")?.toLong() ?: 0)
                     "uploadRead" -> uploadFiles.read(call.argument<String>("id").orEmpty(), call.argument<Number>("length")?.toInt() ?: 0)
                     "uploadCloseRead" -> { uploadFiles.close(call.argument<String>("id").orEmpty()); null }
@@ -402,7 +407,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
                 main.post { result.error("native", "下载组件加载失败，请安装适配当前设备的完整安装包", null) }
             } catch (error: SecurityException) {
                 diagnostics.record("bridge.${call.method}", error)
-                val message = if (call.method.startsWith("upload")) "上传目录权限已失效，请重新选择文件夹后重试"
+                val message = if (call.method.startsWith("upload")) "上传来源的访问权限已失效，请重新选择后重试"
                     else "目录权限已失效，请重新选择下载目录后重试"
                 main.post { result.error("permission", message, null) }
             } catch (error: Throwable) {
@@ -430,6 +435,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
     fun activityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (lanQrScanner.activityResult(requestCode, resultCode, data)) return true
         if (lanFiles.activityResult(requestCode, resultCode, data)) return true
+        if (uploadFiles.activityResult(requestCode, resultCode, data)) return true
         if (fileOpening.activityResult(requestCode)) return true
         if (requestCode == 833) {
             val result = picker ?: return true

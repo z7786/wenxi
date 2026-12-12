@@ -128,6 +128,7 @@ class ClassifiedBackupRepository {
     final snapshot = StateStore.memory(store.data);
     Vault.migrateDraft(snapshot.data);
     final vault = Vault(snapshot), data = snapshot.data;
+    data['cloudFavorites'] = CloudFavorites.records(data);
     final refs = <String, Json>{};
     final accounts = <Json>[];
     for (final platform in CloudPlatform.values) {
@@ -269,10 +270,10 @@ class ClassifiedBackupRepository {
         final target = asJson(sections[category.name]),
             source = item.obj('categories').obj(category.name);
         if (category == BackupCategory.favorites) {
-          target['cloudFavorites'] = [
-            ...target.list('cloudFavorites'),
-            ...source.list('cloudFavorites'),
-          ];
+          target['cloudFavorites'] = {
+            for (final f in source.list('cloudFavorites')) f.str('id'): f,
+            for (final f in target.list('cloudFavorites')) f.str('id'): f,
+          }.values.toList();
         } else {
           final key = category == BackupCategory.playback
               ? 'playbackHistory'
@@ -601,6 +602,26 @@ class ClassifiedBackupRepository {
       RequestScope.checkpoint();
       return await store.change((draft) {
         RequestScope.checkpoint();
+        final pendingKey = preview.payload.str('bindingPendingKey');
+        if (pendingKey.isNotEmpty) {
+          final current = draft
+              .list('backupPending')
+              .where(
+                (p) =>
+                    backupAccountKey(
+                      p.obj('account').str('platform'),
+                      p.obj('account').str('id'),
+                    ) ==
+                    pendingKey,
+              )
+              .firstOrNull;
+          require(
+            current != null &&
+                jsonEncode(current.obj('categories')) ==
+                    jsonEncode(preview.payload.obj('categories')),
+            '待关联记录已变化，请重新选择账号',
+          );
+        }
         if (categories.contains(BackupCategory.appearance) ||
             categories.contains(BackupCategory.settings)) {
           require(
@@ -786,13 +807,14 @@ class ClassifiedBackupRepository {
     if (categories.contains(BackupCategory.favorites)) {
       final section = preview.content(BackupCategory.favorites),
           merged = {
-            for (final f in draft.list('cloudFavorites')) f.str('id'): f,
+            for (final f in CloudFavorites.records(draft)) f.str('id'): f,
           };
       for (final raw in section.list('cloudFavorites')) {
         final favorite = CloudFavorite.fromJson(raw),
             session = favorite.session;
         final id = owner(session.platform.key, session.accountId ?? '');
         if (id == null) {
+          merged.putIfAbsent(favorite.id, () => {...raw, 'needsAccount': true});
           defer(
             session.platform.key,
             session.accountId ?? '',
@@ -823,10 +845,24 @@ class ClassifiedBackupRepository {
             .toString();
         final value = {
           ...favorite.toJson(),
+          'needsAccount': false,
           'id': newId,
           'accountId': id,
           'session': bound.toJson(),
         };
+        if (merged[favorite.id]?.boolean('needsAccount') == true) {
+          final previous = merged.remove(favorite.id)!;
+          value.addAll({
+            for (final key in [
+              'customName',
+              'folderId',
+              'pinned',
+              'sortOrder',
+              'lastOpenedAt',
+            ])
+              if (previous.containsKey(key)) key: previous[key],
+          });
+        }
         // Keep the existing name, position and pin when restoring the same favorite.
         merged.putIfAbsent(newId, () => value);
       }
@@ -980,17 +1016,31 @@ class ClassifiedBackupRepository {
       }
     }
     draft['backupPending'] = pendingByAccount.values.toList();
+    if (categories.contains(BackupCategory.favorites)) {
+      CloudFavorites.syncPending(draft);
+    }
     require(
       utf8.encode(jsonEncode(draft['backupPending'])).length <= backupSizeLimit,
       '待关联数据过多，请先关联账号',
     );
-    return BackupRestoreResult(restoredAccounts, pendingByAccount.length);
+    return BackupRestoreResult(
+      restoredAccounts,
+      draft.list('backupPending').length,
+    );
   }
 
   Future<BackupRestoreResult> bindPending(Json item, String targetId) {
     final reference = item.obj('account');
+    final current = pending
+        .where(
+          (p) =>
+              p.obj('account').str('platform') == reference.str('platform') &&
+              p.obj('account').str('id') == reference.str('id'),
+        )
+        .firstOrNull;
+    require(current != null, '待关联记录已变化，请刷新后重试');
     final preview = BackupPreview({
-      'categories': item.obj('categories'),
+      'categories': current!.obj('categories'),
       'accountReferences': [reference],
       'bindingPendingKey': backupAccountKey(
         reference.str('platform'),

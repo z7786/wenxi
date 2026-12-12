@@ -260,8 +260,8 @@ void main() {
         expect(find.text('GitHub 登录'), findsOneWidget);
         expect(find.byKey(const Key('github-token')), findsOneWidget);
         expect(find.byType(WebLoginPage), findsNothing);
-      } else if (platform == CloudPlatform.webdav) {
-        expect(find.text('WebDAV 连接'), findsOneWidget);
+      } else if (platform.isNetworkStorage) {
+        expect(find.text('${platform.shortName} 连接'), findsOneWidget);
         expect(find.byKey(const Key('webdav-url')), findsOneWidget);
         expect(find.byKey(const Key('webdav-password')), findsOneWidget);
         expect(find.byType(WebLoginPage), findsNothing);
@@ -604,19 +604,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ExperimentalFeaturesPage), findsOneWidget);
       expect(find.byType(AppSwitchListTile), findsNWidgets(3));
-      expect(find.text('突破文件大小限制'), findsOneWidget);
+      expect(find.text('突破文件大小限制'), findsNothing);
+      expect(find.text('夸克下载新接口'), findsOneWidget);
+      expect(find.text('开启后自动调用新接口下载，随时可能和谐，如果下载失败可以尝试关闭。'), findsOneWidget);
       expect(find.text('游客下载'), findsNWidgets(2));
       expect(find.textContaining('修改后自动保存'), findsNothing);
       expect(find.textContaining('50 MB'), findsOneWidget);
       expect(find.textContaining('游客下载不限制文件大小'), findsOneWidget);
       expect(find.textContaining('已登录时优先使用账号解析下载'), findsOneWidget);
       expect(find.textContaining('已登录时也优先尝试游客下载'), findsNothing);
-      expect(services.settings.quarkAuthenticatedDirectDownload, isFalse);
+      expect(services.settings.quarkGuestDirectDownload, isFalse);
+      expect(services.settings.ucGuestDirectDownload, isTrue);
+
+      final fastSwitch = find.byKey(const ValueKey('quarkFastDownload'));
+      expect(tester.widget<AppSwitchListTile>(fastSwitch).value, isTrue);
+      await tester.runAsync(() async {
+        await tester.tap(fastSwitch);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppSwitchListTile>(fastSwitch).value, isFalse);
+      expect(services.settings.quarkFastDownload, isFalse);
       expect(services.settings.quarkGuestDirectDownload, isFalse);
       expect(services.settings.ucGuestDirectDownload, isTrue);
 
       final quarkSwitch = find.byKey(
-        const ValueKey('quarkAuthenticatedDirectDownload'),
+        const ValueKey('quarkGuestDirectDownload'),
       );
       await tester.runAsync(() async {
         await tester.tap(quarkSwitch);
@@ -625,13 +638,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<AppSwitchListTile>(quarkSwitch).value, isTrue);
       expect(services.settings.ucGuestDirectDownload, isTrue);
-      expect(services.settings.quarkGuestDirectDownload, isFalse);
+      expect(services.settings.quarkGuestDirectDownload, isTrue);
       Navigator.of(tester.element(find.byType(ExperimentalFeaturesPage))).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.text('实验性功能'));
       await tester.pumpAndSettle();
       expect(tester.widget<AppSwitchListTile>(quarkSwitch).value, isTrue);
 
+      expect(tester.widget<AppSwitchListTile>(fastSwitch).value, isFalse);
       tester.view.physicalSize = const Size(320, 700);
       await changeTextScale(tester, 1.8);
       final ucSwitch = find.byKey(const ValueKey('ucGuestDirectDownload'));

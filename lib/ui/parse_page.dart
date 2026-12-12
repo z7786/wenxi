@@ -7,7 +7,7 @@ import 'torrent_page.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'navigation_icon.dart';
 import '../app_services.dart';
 import '../core/json.dart';
 import '../core/operation_progress.dart';
@@ -239,7 +239,7 @@ class ParsePageState extends State<ParsePage> {
       _replaceInput(hit.shareText);
       if (hit.password.isNotEmpty) _editCode(hit.password);
       await parse(
-        poolPreview: hit.poolSupported
+        poolPreview: hit.poolSupported && hit.recommendationId == 0
             ? ResourcePoolPreview(
                 source: hit,
                 api: widget.services.resourceSearch.api,
@@ -1626,17 +1626,12 @@ class ParsePageState extends State<ParsePage> {
                       onPressed: working
                           ? null
                           : widget.services.requestResourceSearch,
-                      icon: SvgPicture.asset(
-                        'assets/navigation/search.svg',
-                        width: 19,
-                        height: 19,
-                        colorFilter: ColorFilter.mode(
-                          working
-                              ? Theme.of(context).disabledColor
-                              : themeAccent(context),
-                          BlendMode.srcIn,
-                        ),
-                        excludeFromSemantics: true,
+                      icon: NavigationIcon(
+                        asset: 'assets/navigation/search.svg',
+                        size: 19,
+                        color: working
+                            ? Theme.of(context).disabledColor
+                            : themeAccent(context),
                       ),
                       label: const Text('资源'),
                     ),

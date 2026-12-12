@@ -550,52 +550,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Third-finger replacement rebases rotated and shifted video', (
-    tester,
-  ) async {
-    final page = await _render(tester);
-    final pinch = await _startPinch(tester);
-    final focal = pinch.center + const Offset(10, 20);
-    await _movePair(pinch, focal: focal, span: 150, degrees: 35);
-    // The third finger arrives before the frame; the combined preview survives.
-    final thirdPoint = pinch.center + const Offset(-60, 100);
-    final third = await tester.startGesture(thirdPoint, pointer: 3);
-    await tester.pump();
-    final before = page.fixture.controller.preferences;
-    expect(before.videoScale, closeTo(1.5, .001));
-    expect(before.videoRotation, closeTo(35, .001));
-    final side = Offset.fromDirection(35 * math.pi / 180, 75);
-    await pinch.first.moveBy(const Offset(-20, -15));
-    final secondPoint = focal + side + const Offset(12, -8);
-    await pinch.second.moveTo(secondPoint);
-    await tester.pump();
-    expect(page.fixture.controller.preferences, same(before));
-    await pinch.first.up();
-    await tester.pump();
-    expect(page.fixture.controller.preferences, same(before));
-    final newFocal = (secondPoint + thirdPoint) / 2;
-    final selected = _videoBox(tester).globalToLocal(newFocal);
-    final vector = thirdPoint - secondPoint;
-    final newSpan = vector.distance * .9;
-    final newAngle = vector.direction + 20 * math.pi / 180;
-    final moved = newFocal + const Offset(-10, 20);
-    final newSide = Offset.fromDirection(newAngle, newSpan / 2);
-    await pinch.second.moveTo(moved - newSide);
-    await third.moveTo(moved + newSide);
-    await tester.pump();
-    _expectAnchor(tester, selected, moved);
-    expect(page.fixture.controller.preferences.videoScale, closeTo(1.35, .001));
-    expect(
-      page.fixture.controller.preferences.videoRotation,
-      closeTo(55, .001),
+  for (final fingers in [3, 4]) {
+    testWidgets(
+      '$fingers-finger screenshot gesture cancels the whole pinch sequence',
+      (tester) async {
+        final page = await _render(tester);
+        final pinch = await _startPinch(tester);
+        await _movePair(pinch, focal: pinch.center, span: 150, degrees: 35);
+        await tester.pump();
+        final extra = <TestGesture>[];
+        for (var i = 3; i <= fingers; i++) {
+          extra.add(
+            await tester.startGesture(
+              pinch.center + Offset(0, i * 20),
+              pointer: i,
+            ),
+          );
+        }
+        await tester.pump();
+        expect(page.fixture.controller.preferences.videoScale, 1);
+        expect(page.fixture.controller.preferences.videoRotation, 0);
+        expect(find.byKey(const Key('player-pinch-reset')), findsNothing);
+        expect(find.textContaining('缩放  '), findsNothing);
+        for (final gesture in extra) {
+          await gesture.up();
+        }
+        await _movePair(
+          pinch,
+          focal: pinch.center + const Offset(0, 60),
+          span: 200,
+        );
+        await pinch.first.up();
+        await pinch.second.up();
+        await tester.pumpAndSettle();
+        expect(page.fixture.controller.preferences.videoScale, 1);
+        expect(page.fixture.history.preferences.videoScale, 1);
+        await _zoom(tester, 1.4);
+        expect(page.fixture.history.preferences.videoScale, closeTo(1.4, .001));
+      },
     );
-    await pinch.second.up();
-    await third.up();
-    await tester.pumpAndSettle();
-    expect(page.fixture.history.preferences.videoRotation, closeTo(55, .001));
-    expect(tester.takeException(), isNull);
-  });
-
+  }
   for (final exit in ['background', 'lock', 'pip', 'panel']) {
     testWidgets('Leaving for $exit hides reset and cancels its timer', (
       tester,
@@ -1019,38 +1013,26 @@ void main() {
   });
 
   testWidgets(
-    'A third finger suspends zoom and removal rebases without a jump',
+    'Three fingers touching without a pinch never show zoom controls',
     (tester) async {
-      final page = await _render(tester);
+      await _render(tester);
       final pinch = await _startPinch(tester);
-      await pinch.first.moveBy(const Offset(-25, 0));
-      await pinch.second.moveBy(const Offset(25, 0));
       await tester.pump();
-      expect(page.fixture.controller.preferences.videoScale, 1.5);
+      expect(find.textContaining('缩放  '), findsNothing);
       final third = await tester.startGesture(
         pinch.center + const Offset(0, 80),
         pointer: 3,
       );
-      await pinch.first.moveBy(const Offset(-25, 0));
-      await pinch.second.moveBy(const Offset(25, 0));
-      await third.moveBy(const Offset(0, 50));
       await tester.pump();
-      expect(page.fixture.controller.preferences.videoScale, 1.5);
+      await pinch.first.moveBy(const Offset(0, 70));
+      await pinch.second.moveBy(const Offset(0, 70));
+      await third.moveBy(const Offset(0, 70));
       await third.up();
-      await tester.pump();
-      expect(page.fixture.controller.preferences.videoScale, 1.5);
-      await pinch.first.moveBy(const Offset(-40, 0));
-      await pinch.second.moveBy(const Offset(40, 0));
-      await tester.pump();
-      expect(
-        page.fixture.controller.preferences.videoScale,
-        closeTo(2.1, .001),
-      );
       await pinch.first.up();
       await pinch.second.up();
       await tester.pumpAndSettle();
-      expect(page.fixture.history.preferences.videoScale, closeTo(2.1, .001));
-      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('player-pinch-reset')), findsNothing);
+      expect(find.textContaining('缩放  '), findsNothing);
     },
   );
 

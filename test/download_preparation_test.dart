@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:asterlink/core/json.dart';
 import 'package:asterlink/data/cleanup_outbox.dart';
 import 'package:asterlink/data/http.dart';
+import 'package:asterlink/data/providers/quark_playback.dart';
 import 'package:asterlink/data/state_store.dart';
 import 'package:asterlink/domain/downloads.dart';
 import 'package:asterlink/domain/baidu_share_route.dart';
@@ -35,6 +36,7 @@ DownloadSpec _planned(String id) {
     fileName: file.name,
     expectedSize: file.size,
     relativePath: 'selected-folder',
+    folderBatchId: 'selected-folder-batch',
     source: DownloadOrigin(
       BrowseSession(
         platform: CloudPlatform.quark,
@@ -55,6 +57,7 @@ DownloadSpec _ready(DownloadSpec planned) => DownloadSpec.fromJson({
   'profile': 'quark_route_2',
   'fileName': 'temporary-server-name.bin',
   'relativePath': '',
+  'folderBatchId': '',
 });
 
 class _Fixture {
@@ -579,6 +582,10 @@ void main() {
         fixture.manager.task(ids[1])!.spec.relativePath,
         'selected-folder',
       );
+      expect(
+        fixture.manager.task(ids[1])!.spec.folderBatchId,
+        'selected-folder-batch',
+      );
       failFirst = false;
       await fixture.manager.resume(ids.first);
       await until(
@@ -588,6 +595,10 @@ void main() {
             fixture.manager.activeCount == 0,
       );
       expect(fixture.manager.tasks.map((task) => task.id).toSet(), ids.toSet());
+      expect(
+        fixture.manager.tasks.map((task) => task.spec.folderBatchId),
+        everyElement('selected-folder-batch'),
+      );
       expect(fixture.files.savedCount, 3);
       expect(contexts['first'], ids.first);
     },
@@ -652,6 +663,51 @@ void main() {
       expect(fixture.native.begins.single.integer('connections'), 7);
     },
   );
+
+  for (final enabled in [false, true]) {
+    test(
+      'saved fast Quark task resume honors the current setting=$enabled',
+      () async {
+        final ready = _ready(
+          _planned('quark-saved'),
+        ).copyWith(headers: {'User-Agent': QuarkPlaybackSource.downloadUa});
+        final fixture = await _Fixture.create(
+          state: StateStore.memory({
+            'settings': {'quarkFastDownload': enabled},
+            'tasks': [
+              DownloadTask(
+                id: 'quark-resume',
+                spec: ready,
+                createdAt: 1,
+                status: DownloadStatus.failed,
+                connections: 7,
+              ).toJson(),
+            ],
+          }),
+        );
+        var resolved = 0;
+        fixture.resolve = (previous) async {
+          resolved++;
+          return previous.copyWith(
+            url: 'https://cdn.example.test/ordinary',
+            headers: {'User-Agent': 'ordinary-client'},
+          );
+        };
+        await fixture.manager.resume('quark-resume');
+        await until(
+          () =>
+              fixture.manager.task('quark-resume')!.status ==
+              DownloadStatus.completed,
+        );
+        expect(resolved, enabled ? 0 : 1);
+        expect(
+          fixture.http.probes.first,
+          enabled ? ready.url : 'https://cdn.example.test/ordinary',
+        );
+        expect(fixture.native.begins.single.integer('connections'), 7);
+      },
+    );
+  }
 
   test(
     'Queued origins survive restart and retain their captured retry, speed, and route settings',

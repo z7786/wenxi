@@ -321,7 +321,7 @@ class PlatformMark extends StatelessWidget {
     if (name == null) {
       return Icon(CupertinoIcons.link, size: size, color: themeAccent(context));
     }
-    if (name == 'webdav') {
+    if (const {'webdav', 'ftp', 'smb'}.contains(name)) {
       return Container(
         width: size,
         height: size,

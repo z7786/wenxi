@@ -40,8 +40,8 @@ class ExperimentalFeaturesPage extends StatelessWidget {
     required String guestDescription,
     required String guestSetting,
     required bool guestEnabled,
-    bool? authenticatedEnabled,
     bool guestDefaultOn = false,
+    List<Widget> extraToggles = const [],
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -61,6 +61,7 @@ class ExperimentalFeaturesPage extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
+            ...extraToggles,
             _toggle(
               context,
               setting: guestSetting,
@@ -70,25 +71,6 @@ class ExperimentalFeaturesPage extends StatelessWidget {
                   : '$guestDescription未登录对应网盘时自动使用；登录后开启此项才会优先尝试游客下载。',
               value: guestEnabled,
             ),
-            if (authenticatedEnabled != null) ...[
-              Divider(
-                height: 1,
-                thickness: .6,
-                indent: 16,
-                endIndent: 16,
-                color: border(context),
-              ),
-              _toggle(
-                context,
-                setting: 'quarkAuthenticatedDirectDownload',
-                title: '突破文件大小限制',
-                description:
-                    '需要登录夸克账号。默认正常转存下载；检测到网盘空间不足时，自动为当前下载尝试免转存，无需手动开启。'
-                    '开启后优先使用免转存下载，接口不可用时尝试正常下载。'
-                    '此开关不改变视频播放路线；分享播放遇到网盘空间不足时也会自动尝试免转存播放。',
-                value: authenticatedEnabled,
-              ),
-            ],
           ],
         ),
       ),
@@ -113,7 +95,15 @@ class ExperimentalFeaturesPage extends StatelessWidget {
                 guestDescription: '单个文件不能超过 50 MB。',
                 guestSetting: 'quarkGuestDirectDownload',
                 guestEnabled: settings.quarkGuestDirectDownload,
-                authenticatedEnabled: settings.quarkAuthenticatedDirectDownload,
+                extraToggles: [
+                  _toggle(
+                    context,
+                    setting: 'quarkFastDownload',
+                    title: '夸克下载新接口',
+                    description: '开启后自动调用新接口下载，随时可能和谐，如果下载失败可以尝试关闭。',
+                    value: settings.quarkFastDownload,
+                  ),
+                ],
               ),
               const SizedBox(height: 24),
               _cloud(

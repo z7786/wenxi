@@ -11,6 +11,7 @@ import '../core/operation_progress.dart';
 import '../diagnostics/app_log.dart';
 import '../data/cleanup_outbox.dart';
 import '../data/http.dart';
+import '../data/providers/quark_playback.dart';
 import '../data/state_store.dart';
 import '../domain/auth.dart';
 import '../domain/baidu_share_route.dart';
@@ -2397,10 +2398,20 @@ class DownloadManager extends ChangeNotifier {
         }
       }
       if (output == null) {
+        final spec = _tasks[id]!.spec;
+        // Existing paused/failed tasks can still hold a fast-transfer URL,
+        // including tasks saved before the download setting was introduced.
+        final refreshQuarkDownload =
+            !settings.quarkFastDownload &&
+            spec.platform == CloudPlatform.quark &&
+            spec.source != null &&
+            spec.headers['User-Agent'] == QuarkPlaybackSource.downloadUa;
         if (LanDownloadRoute.owns(_tasks[id]!.spec) ||
-            !preparedNow && _tasks[id]!.spec.platform == CloudPlatform.webdav) {
-          // Rebuild local download listeners only when network data is needed. A
-          // completed payload can still be verified/exported with LAN off.
+            !preparedNow &&
+                (spec.platform == CloudPlatform.webdav ||
+                    refreshQuarkDownload)) {
+          // Resolve the current route only when network data is needed. A
+          // completed payload can still be verified/exported without a new URL.
           await _prepareSource(id, run);
         }
         var refresh = 0;
@@ -2755,6 +2766,7 @@ class DownloadManager extends ChangeNotifier {
           .copyWith(
             fileName: previous.spec.fileName,
             relativePath: previous.spec.relativePath,
+            folderBatchId: previous.spec.folderBatchId,
             appUpdateKey: previous.spec.appUpdateKey,
             profile: BaiduShareRoute.downloadProfile(fresh),
           )

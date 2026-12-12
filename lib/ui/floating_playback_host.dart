@@ -377,7 +377,12 @@ class _FloatingSurfaceState extends State<_FloatingSurface> {
       return;
     }
     final color = controller.preferences.subtitleBackgroundArgb;
-    final layout = (backend, box.biggest, color);
+    final layout = (
+      backend,
+      box.biggest,
+      color,
+      controller.preferences.subtitleColor,
+    );
     if (_subtitleLayout == layout) return;
     _subtitleLayout = layout;
     _subtitleTimer?.cancel();
@@ -392,6 +397,7 @@ class _FloatingSurfaceState extends State<_FloatingSurface> {
               height: box.maxHeight,
               bottom: (6 / box.maxHeight).clamp(0, .6),
               backgroundColor: color,
+              textColor: controller.preferences.subtitleColor,
             )
             .catchError((Object _) {}),
       );
@@ -460,6 +466,7 @@ class _FloatingSurfaceState extends State<_FloatingSurface> {
                 child: Padding(
                   padding: const EdgeInsets.all(6),
                   child: SubtitleCaption(
+                    textColor: controller.preferences.subtitleColor,
                     text: controller.state.subtitle
                         .where((line) => line.isNotEmpty)
                         .join('\n'),

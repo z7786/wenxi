@@ -140,3 +140,9 @@ PikPak 图标裁切自 OpenList 文档中的官方页面截图：https://github.
 各网盘标识来自用户提供的原工程与参考资源，归相应服务提供者所有，不代表官方客户端或合作关系。文析助手自 0.3.30 起采用用户提供的 `UI/图标.jpeg` 云朵、文档、放大镜与下载箭头图案，按平台生成透明边缘、压缩尺寸、自适应及单色主题资源；原始图片保留在工程中。界面测试使用本机字体生成图片，源码和应用不打包 Windows 系统字体文件。
 
 0.3.14 曾采用用户提供的 `UI/图标.zip`；0.3.19 按用户新要求重绘为链环、云朵、下载托盘和人物轮廓，保存于 `assets/navigation/` 并按主题着色。SVG 渲染使用 flutter_svg 2.3.0 及 vector_graphics，相关包的许可由 Flutter 构建工具收录到应用许可列表。
+
+## FTP 与 SMB
+
+FTP 使用 ftpconnect 2.0.10（MIT，Copyright 2020 Salim Lachdhaf），来源 https://pub.dev/packages/ftpconnect/versions/2.0.10 ，上游 https://github.com/salim-lachdhaf/dartFTP 。完整许可位于 assets/licenses/ftpconnect-LICENSE.txt 与 vendor_plugins/ftpconnect/LICENSE。
+
+SMB 使用 smb_connect 0.0.9（Apache-2.0），来源 https://pub.dev/packages/smb_connect/versions/0.0.9 ，上游 https://github.com/vadia/smb_connect 。完整许可位于 assets/licenses/smb_connect-LICENSE.txt 与 vendor_plugins/smb_connect/LICENSE。两者的修改源码随仓库分发，修改说明见各目录 ASTERLINK_PATCHES.md。

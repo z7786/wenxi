@@ -48,6 +48,9 @@ void main() {
       final http = FakeHttp((request) {
         if (request.uri.path.endsWith('/config')) return _ok({});
         if (request.headers['Cookie']!.contains('__puus=current')) {
+          if (request.uri.path.endsWith('/chat/conv/list')) {
+            return _ok({'conversations': []});
+          }
           return _download();
         }
         return _expired();
@@ -58,7 +61,14 @@ void main() {
         now: () => _now,
       ).download(_session, _file, old);
       expect(spec.headers['Cookie'], latest.primary);
-      expect(http.calls, hasLength(1));
+      expect(
+        http.calls.where((r) => r.uri.path.endsWith('/file/download')),
+        hasLength(1),
+      );
+      expect(
+        http.calls.map((r) => r.headers['Cookie']),
+        everyElement(latest.primary),
+      );
       expect(vault.credential(CloudPlatform.quark)!.updatedAt, old.updatedAt);
     },
   );
@@ -73,6 +83,9 @@ void main() {
       final sent = Completer<void>();
       var configCalls = 0, downloadCalls = 0;
       final http = FakeHttp((request) {
+        if (request.uri.path.endsWith('/chat/conv/list')) {
+          return _ok({'conversations': []});
+        }
         if (request.uri.path.endsWith('/config')) {
           configCalls++;
           return _ok({});
@@ -114,6 +127,9 @@ void main() {
     () async {
       var configCalls = 0, downloadCalls = 0;
       final http = FakeHttp((request) {
+        if (request.uri.path.endsWith('/chat/conv/list')) {
+          return _ok({'conversations': []});
+        }
         if (request.uri.path.endsWith('/config')) {
           configCalls++;
           return _ok({}, cookie: 'refreshed-but-invalid');
@@ -149,7 +165,9 @@ void main() {
           return _ok({}, cookie: issued);
         }
         return request.headers['Cookie']!.contains('__puus=$activeCookie')
-            ? _download()
+            ? request.uri.path.endsWith('/chat/conv/list')
+                  ? _ok({'conversations': []})
+                  : _download()
             : _expired();
       });
       final connector = QuarkConnector(http, store: vault, now: () => _now);
@@ -181,6 +199,9 @@ void main() {
       final scope = RequestScope();
       var configCalls = 0, downloadCalls = 0;
       final http = FakeHttp((request) {
+        if (request.uri.path.endsWith('/chat/conv/list')) {
+          return _ok({'conversations': []});
+        }
         if (request.uri.path.endsWith('/config')) {
           configCalls++;
           started.complete();
@@ -311,6 +332,9 @@ void main() {
       await vault.activate(CloudPlatform.quark, other);
       final http = FakeHttp((request) {
         expect(request.headers['Cookie'], latest.primary);
+        if (request.uri.path.endsWith('/chat/conv/list')) {
+          return _ok({'conversations': []});
+        }
         return _download();
       });
       final spec = await vault.withAccount(
@@ -328,7 +352,10 @@ void main() {
         vault.credential(CloudPlatform.quark)!.primary,
         contains('__pus=other'),
       );
-      expect(http.calls, hasLength(1));
+      expect(
+        http.calls.where((r) => r.uri.path.endsWith('/file/download')),
+        hasLength(1),
+      );
     },
   );
 }

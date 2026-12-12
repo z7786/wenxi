@@ -1,11 +1,11 @@
 import 'dart:ui' as ui;
 import 'liquid_bottom_navigation.dart';
 import 'navigation_transfer_icon.dart';
+import 'navigation_icon.dart';
 import '../download/navigation_transfers.dart';
 import '../domain/appearance.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'app_theme.dart' show AppAppearance;
 import 'common.dart';
 
@@ -92,13 +92,7 @@ class AppNavigation extends StatelessWidget {
                       transfers: transfers,
                     )
                   else
-                    SvgPicture.asset(
-                      asset,
-                      width: 26,
-                      height: 26,
-                      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
-                      excludeFromSemantics: true,
-                    ),
+                    NavigationIcon(asset: asset, size: 26, color: color),
                   const SizedBox(height: 4),
                   ExcludeSemantics(
                     child: Text(

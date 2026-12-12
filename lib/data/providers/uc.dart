@@ -262,7 +262,7 @@ class UcConnector extends CookieCloudConnector {
     CloudFile file,
   ) async =>
       await tryShareDownload(session, file, null) ??
-      (throw const AccountLoginRequired('UC 此文件不支持游客下载，请登录后重试'));
+      (throw const AccountLoginRequired('UC 此文件不支持游客下载，请登录UC网盘并重新解析分享链接再下载'));
 
   Future<DownloadSpec> _accountDownload(
     BrowseSession session,

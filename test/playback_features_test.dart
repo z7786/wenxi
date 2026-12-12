@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:asterlink/playback/playback_state.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:asterlink/data/playback_store.dart';
@@ -344,6 +345,101 @@ void main() {
       expect(f.current.state.rate, 1.75);
     },
   );
+
+  test(
+    'Manual audio and subtitle survive next episode, reopen and changed track IDs',
+    () async {
+      final f = PlaybackFixture(
+        suppliedEntries: [
+          entry('1', 'a'),
+          entry('2', 'a'),
+          entry('3', 'b'),
+          entry('4', 'a'),
+        ],
+      );
+      addTearDown(f.controller.close);
+      await f.controller.start();
+      await f.controller.setAudioTrack(const AudioTrack('2', 'English', 'eng'));
+      await f.controller.setSubtitleTrack(
+        const SubtitleTrack('1', '简体中文', 'zho'),
+      );
+      await f.controller.next();
+      expect(f.current.state.track.audio.id, '2');
+      expect(f.current.state.track.subtitle.id, '1');
+      expect(
+        PlaybackStore(f.history.store).trackSelectionFor('a').isNotEmpty,
+        isTrue,
+      );
+      f.current.emit(
+        f.current.state.copyWith(
+          tracks: const Tracks(
+            audio: [AudioTrack('8', 'English', 'eng')],
+            subtitle: [SubtitleTrack('9', '简体中文', 'zho')],
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(f.current.state.track.audio.id, '8');
+      expect(f.current.state.track.subtitle.id, '9');
+      await f.controller.next();
+      expect(f.current.state.track.subtitle.id, 'auto');
+      await f.controller.next();
+      expect(f.current.state.track.subtitle.id, '1');
+      await f.controller.setAudioTrack(AudioTrack.auto());
+      await f.controller.setSubtitleTrack(SubtitleTrack.auto());
+      await f.controller.load(0);
+      expect(f.current.state.track.audio.id, 'auto');
+      expect(f.current.state.track.subtitle.id, 'auto');
+    },
+  );
+
+  test(
+    'A manual subtitle change wins over a delayed remembered-track restore',
+    () async {
+      final f = PlaybackFixture(
+        suppliedEntries: [entry('1', 'a'), entry('2', 'a')],
+      );
+      addTearDown(f.controller.close);
+      await f.controller.start();
+      await f.controller.setSubtitleTrack(
+        const SubtitleTrack('1', '简体中文', 'zho'),
+      );
+      await f.controller.next();
+      final release = Completer<void>();
+      f.current.subtitleBarrier = release.future;
+      f.current.emit(
+        f.current.state.copyWith(
+          tracks: const Tracks(subtitle: [SubtitleTrack('9', '简体中文', 'zho')]),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final manual = f.controller.setSubtitleTrack(SubtitleTrack.no());
+      release.complete();
+      await manual;
+      expect(f.current.state.track.subtitle.id, 'no');
+      expect(f.history.trackSelectionFor('a')['subtitle']['id'], 'no');
+      expect(f.controller.preferences.subtitles, isFalse);
+    },
+  );
+
+  test('Subtitle color persists with folder preferences', () async {
+    final f = PlaybackFixture(
+      suppliedEntries: [entry('1', 'a'), entry('2', 'a'), entry('3', 'b')],
+    );
+    addTearDown(f.controller.close);
+    await f.controller.start();
+    await f.controller.updatePreferences(
+      f.controller.preferences.copyWith(subtitleColor: 0xffcc00),
+    );
+    await f.controller.next();
+    expect(f.controller.preferences.subtitleColor, 0xffcc00);
+    expect(
+      PlaybackStore(f.history.store).preferencesFor('a').subtitleColor,
+      0xffcc00,
+    );
+    await f.controller.next();
+    expect(f.controller.preferences.subtitleColor, 0xffffff);
+  });
 
   test(
     'sleep expiry while acquiring source cannot start playback and manual play can resume',

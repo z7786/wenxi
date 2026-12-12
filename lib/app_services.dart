@@ -32,6 +32,7 @@ import 'data/github_update_service.dart';
 import 'data/providers/uc.dart';
 import 'data/providers/github.dart';
 import 'data/providers/webdav.dart';
+import 'data/providers/network_storage.dart';
 import 'data/providers/baidu.dart';
 import 'data/providers/quark.dart';
 import 'data/providers/pan123.dart';
@@ -84,7 +85,10 @@ import 'data/providers/wopan.dart';
 import 'data/providers/pan115.dart';
 import 'data/sources/service.dart';
 import 'data/resource_search.dart';
+import 'data/resource_file_actions.dart';
 import 'data/resource_search_api.dart';
+import 'data/app_activity.dart';
+import 'platform/usage_metrics.dart';
 
 class AppServices extends ChangeNotifier {
   AppServices({
@@ -114,6 +118,15 @@ class AppServices extends ChangeNotifier {
   }) : _instanceLock = instanceLock,
        _preloadResources = platformFeatures || resourceSearch != null {
     vault = Vault(store);
+    appActivity = AppActivity(
+      store,
+      platform: Platform.operatingSystem,
+      enabled: platformFeatures,
+      clock: clock,
+      allowed: Platform.isAndroid
+          ? () async => (await const UsageMetrics().status()).consent == true
+          : null,
+    );
     if (platformFeatures && WindowsPlayerComponents.isSupported) {
       WindowsPlayerComponents.shared.acceleration = () =>
           settings.githubAcceleration;
@@ -197,12 +210,11 @@ class AppServices extends ChangeNotifier {
       checkAccess: control.checkCloud,
       preparationRetries: () => settings.retries,
       githubAcceleration: () => settings.githubAcceleration,
+      quarkFastDownloadEnabled: () => settings.quarkFastDownload,
       directShareDownloadEnabled: (platform, authenticated) {
         final current = settings;
         return switch ((platform, authenticated)) {
           (CloudPlatform.quark, false) => current.quarkGuestDirectDownload,
-          (CloudPlatform.quark, true) =>
-            current.quarkAuthenticatedDirectDownload,
           (CloudPlatform.uc, false) => current.ucGuestDirectDownload,
           (CloudPlatform.uc, true) => false,
           _ => false,
@@ -371,6 +383,12 @@ class AppServices extends ChangeNotifier {
           ? lan.resolveDownload(spec)
           : RemoteSources.owns(spec)
           ? sources.refreshDownload(spec)
+          : ResourceFileActions.owns(spec)
+          ? ResourceFileActions.refreshDownload(
+              spec,
+              cloud: cloud,
+              api: this.resourceSearch.api,
+            )
           : cloud.refresh(spec),
       checkNewCloudTask: control.checkCloud,
       onGuestDownload: requestGuestDownloadNotice,
@@ -493,6 +511,7 @@ class AppServices extends ChangeNotifier {
   late final ParserRuleHub parserRules;
   late final RemoteSources sources;
   late final ResourceSearch resourceSearch;
+  late final AppActivity appActivity;
 
   void refreshEntryData() {
     if (_closed) return;
@@ -889,6 +908,15 @@ class AppServices extends ChangeNotifier {
   }
 
   void _changed() {
+    for (final platform in [CloudPlatform.ftp, CloudPlatform.smb]) {
+      final connector = cloud.connector(platform);
+      if (connector is NetworkStorageConnector) {
+        connector.retainSessions([
+          for (final profile in vault.profiles(platform))
+            vault.credentialFor(platform, profile.id)!,
+        ]);
+      }
+    }
     final dav = cloud.connector(CloudPlatform.webdav);
     if (dav is WebDavConnector) {
       dav.retainSessions([
@@ -1018,7 +1046,7 @@ class AppServices extends ChangeNotifier {
           accountErrors[platform] = e.message;
         } else {
           accountNeedsLogin.remove(platform);
-          accountErrors[platform] = platform == CloudPlatform.webdav
+          accountErrors[platform] = platform.isNetworkStorage
               ? '连接失败，点击重试'
               : '容量读取失败，点击重试';
         }
@@ -1263,6 +1291,7 @@ class AppServices extends ChangeNotifier {
   Future<void> _close() async {
     if (_closed) return;
     _closed = true;
+    appActivity.close();
     await FloatingPlaybackManager.maybeOf(store)?.close();
     if (platformFeatures) await WindowsPlayerComponents.shared.close();
     resourceSearch.dispose();
@@ -1285,6 +1314,10 @@ class AppServices extends ChangeNotifier {
     await downloads.close();
     final dav = cloud.connector(CloudPlatform.webdav);
     if (dav is WebDavConnector) await dav.close();
+    for (final platform in [CloudPlatform.ftp, CloudPlatform.smb]) {
+      final connector = cloud.connector(platform);
+      if (connector is NetworkStorageConnector) await connector.close();
+    }
     cleanups.progress.close();
     clipboard.dispose();
     externalOpens.dispose();
