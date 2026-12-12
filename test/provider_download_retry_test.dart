@@ -259,6 +259,13 @@ void main() {
               : encoded({'s3': 'fixture', 'etag': ''}),
         );
         final http = FakeHttp((request) {
+          if (request.uri.path.endsWith('/chat/conv/list')) {
+            return jsonResponse({
+              'code': 0,
+              'status': 200,
+              'data': {'conversations': []},
+            });
+          }
           if (platform == CloudPlatform.baidu) {
             expect(
               request.uri.host,
@@ -432,6 +439,8 @@ void main() {
                   },
                 }),
               );
+            case '/1/clouddrive/chat/conv/list':
+              return jsonResponse(result({'conversations': []}));
             case '/1/clouddrive/file/download':
               final id = (request.json['fids'] as List).single as String;
               final count = lookups.update(id, (n) => n + 1, ifAbsent: () => 1);

@@ -11,6 +11,7 @@ import '../domain/download_eta.dart';
 import '../domain/models.dart' show CloudPlatform;
 import '../preview/document_format.dart';
 import '../download/completed_files.dart';
+import '../download/download_folder_groups.dart';
 import '../platform/file_access.dart';
 import '../platform/completed_file_actions.dart';
 import '../platform/desktop_actions.dart';
@@ -35,6 +36,10 @@ import 'document_download_preview.dart';
 
 enum _DownloadHelpAction { announcements, resources }
 
+class _DownloadFolderKey extends ValueKey<Object> {
+  const _DownloadFolderKey(super.value);
+}
+
 class DownloadsPage extends StatefulWidget {
   const DownloadsPage(
     this.services, {
@@ -43,19 +48,31 @@ class DownloadsPage extends StatefulWidget {
     this.onPlay,
     this.fileActions,
     this.onSelectionChanged,
-  });
+  }) : _folderId = null,
+       _completedFiles = null;
+  const DownloadsPage._folder(
+    this.services,
+    this._folderId,
+    this._completedFiles, {
+    this.onPlay,
+    this.fileActions,
+  }) : active = true,
+       onSelectionChanged = null;
   final AppServices services;
   final bool active;
   final Future<void> Function(DownloadTask)? onPlay;
   final CompletedFileActions? fileActions;
   final ValueChanged<bool>? onSelectionChanged;
+  final Object? _folderId;
+  final CompletedFiles? _completedFiles;
   @override
   State<DownloadsPage> createState() => _DownloadsPageState();
 }
 
 class _DownloadsPageState extends State<DownloadsPage>
     with WidgetsBindingObserver {
-  late final files = CompletedFiles(widget.services.downloads);
+  late final files =
+      widget._completedFiles ?? CompletedFiles(widget.services.downloads);
   Timer? _refreshTimer;
   bool _foreground = true;
   bool _selecting = false, _batching = false;
@@ -67,19 +84,39 @@ class _DownloadsPageState extends State<DownloadsPage>
   String? _selectionNotice;
   final _selected = <String>{};
   int filter = 0;
+
+  List<DownloadTask> get _pageTasks {
+    final tasks = widget.services.downloads.tasks;
+    final folderId = widget._folderId;
+    return folderId == null
+        ? tasks
+        : tasks.where((task) => downloadFolder(task)?.id == folderId).toList();
+  }
+
+  void _syncRefreshTimer() {
+    if (widget.active) {
+      _refreshTimer ??= Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => _checkFiles(),
+      );
+    } else {
+      _refreshTimer?.cancel();
+      _refreshTimer = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.services.downloads.addListener(_downloadsChanged);
     files.addListener(_pruneSelection);
-    _refreshTimer = Timer.periodic(
-      const Duration(seconds: 30),
-      (_) => _checkFiles(),
-    );
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _checkFiles(force: true),
-    );
+    _syncRefreshTimer();
+    if (widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _checkFiles(force: widget._completedFiles == null),
+      );
+    }
   }
 
   void _downloadsChanged() {
@@ -89,7 +126,7 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   void _pruneSelection() {
     if (!mounted || !_selecting) return;
-    final visible = widget.services.downloads.tasks
+    final visible = _pageTasks
         .where((task) => accepts(task, filter))
         .map((task) => task.id)
         .toSet();
@@ -115,13 +152,19 @@ class _DownloadsPageState extends State<DownloadsPage>
     });
   }
 
-  void _toggleSelection(String id) {
+  void _toggleSelection(String id) => _toggleTasks([id]);
+
+  void _toggleTasks(Iterable<String> ids) {
     if (_batching) return;
     if (!_selecting) ScaffoldMessenger.of(context).removeCurrentSnackBar();
     setState(() {
       _setSelecting(true);
       _selectionNotice = null;
-      if (!_selected.add(id)) _selected.remove(id);
+      if (ids.every(_selected.contains)) {
+        _selected.removeAll(ids);
+      } else {
+        _selected.addAll(ids);
+      }
     });
   }
 
@@ -149,8 +192,10 @@ class _DownloadsPageState extends State<DownloadsPage>
     if (!widget.active && oldWidget.active) {
       _selected.clear();
       _setSelecting(false);
+      _syncRefreshTimer();
     }
     if (widget.active && !oldWidget.active) {
+      _syncRefreshTimer();
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _checkFiles(force: true),
       );
@@ -169,7 +214,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     widget.services.downloads.removeListener(_downloadsChanged);
     _refreshTimer?.cancel();
     files.removeListener(_pruneSelection);
-    files.dispose();
+    if (widget._completedFiles == null) files.dispose();
     super.dispose();
   }
 
@@ -187,20 +232,37 @@ class _DownloadsPageState extends State<DownloadsPage>
   };
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([
-      widget.services.downloads,
-      widget.services.store,
-      widget.services.downloadShutdown,
-      files,
-    ]),
+    animation: widget.active
+        ? Listenable.merge([
+            widget.services.downloads,
+            widget.services.store,
+            widget.services.downloadShutdown,
+            files,
+          ])
+        : const AlwaysStoppedAnimation<int>(0),
     builder: (context, _) {
-      final manager = widget.services.downloads, all = manager.tasks;
+      final manager = widget.services.downloads, all = _pageTasks;
+      final inFolder = widget._folderId != null;
+      final foldersByTask = inFolder
+          ? const <String, DownloadFolderGroup>{}
+          : indexDownloadFolders(all);
       final concurrent = widget.services.settings.concurrent;
       final concurrencyOptions = {1, 2, 3, 5, 8, 16, 32, concurrent}.toList()
         ..sort();
       final groups = List.generate(6, (_) => <DownloadTask>[]);
+      const labels = ['全部', '进行中', '已完成', '失败', '文件异常'];
+      final counts = List.filled(labels.length, 0);
+      final seen = List.generate(labels.length, (_) => <DownloadFolderGroup>{});
       for (final task in all) {
-        if (!accepts(task, filter)) continue;
+        final folder = foldersByTask[task.id];
+        var visible = false;
+        for (var i = 0; i < labels.length; i++) {
+          if (!accepts(task, i)) continue;
+          // Each folder contributes at most one row to each matching filter.
+          if (folder == null || seen[i].add(folder)) counts[i]++;
+          if (filter == i) visible = true;
+        }
+        if (!visible) continue;
         final rank = switch (task.status) {
           DownloadStatus.running => 0,
           DownloadStatus.pending => 1,
@@ -214,9 +276,22 @@ class _DownloadsPageState extends State<DownloadsPage>
       // Manager snapshots already have descending creation times. Grouping
       // preserves that order within each status without sorting on every tick.
       final tasks = [for (final group in groups) ...group];
-      final taskIndices = {
-        for (var i = 0; i < tasks.length; i++) ValueKey(tasks[i].id): i,
-      };
+      final rowIndices = <Key, int>{};
+      final rows = <DownloadTask>[];
+      final visibleFolderMembers = <Object, List<String>>{};
+      for (final task in tasks) {
+        final folder = foldersByTask[task.id];
+        if (folder != null) {
+          final members = visibleFolderMembers.putIfAbsent(folder.id, () => []);
+          members.add(task.id);
+          if (members.length > 1) continue;
+        }
+        rowIndices[folder == null
+                ? ValueKey(task.id)
+                : _DownloadFolderKey(folder.id)] =
+            rows.length;
+        rows.add(task);
+      }
       return PopScope(
         canPop: !widget.active || !_selecting,
         onPopInvokedWithResult: (didPop, _) {
@@ -228,11 +303,7 @@ class _DownloadsPageState extends State<DownloadsPage>
           children: [
             TransferFilterBar(
               entries: [
-                for (var i = 0; i < 5; i++)
-                  (
-                    ['全部', '进行中', '已完成', '失败', '文件异常'][i],
-                    all.where((t) => accepts(t, i)).length,
-                  ),
+                for (var i = 0; i < labels.length; i++) (labels[i], counts[i]),
               ],
               selected: filter,
               keyPrefix: 'download-filter',
@@ -248,7 +319,7 @@ class _DownloadsPageState extends State<DownloadsPage>
             ),
             if (_selecting)
               _selectionBar(tasks)
-            else
+            else if (!inFolder)
               Container(
                 decoration: BoxDecoration(
                   border: Border(
@@ -256,65 +327,65 @@ class _DownloadsPageState extends State<DownloadsPage>
                     bottom: BorderSide(color: border(context), width: .5),
                   ),
                 ),
-                padding: const EdgeInsets.only(left: 16),
-                child: Row(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
+                ),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
-                      flex: 4,
-                      child: Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 4,
-                        children: [
-                          Text(
-                            '同时下载数：',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: secondary(context),
-                            ),
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 4,
+                      children: [
+                        Text(
+                          '同时下载数：',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: secondary(context),
                           ),
-                          DropdownButton<int>(
-                            key: const Key('download-concurrency'),
-                            value: concurrent,
-                            underline: const SizedBox.shrink(),
-                            isDense: true,
-                            padding: const EdgeInsets.symmetric(vertical: 7),
-                            iconSize: 16,
-                            iconEnabledColor: themeAccent(context),
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  fontSize: 13,
-                                  color: themeAccent(context),
-                                ),
-                            items: [
-                              for (final i in concurrencyOptions)
-                                DropdownMenuItem(value: i, child: Text('$i')),
-                              const DropdownMenuItem(
-                                value: 0,
-                                child: Text('自定义…'),
+                        ),
+                        DropdownButton<int>(
+                          key: const Key('download-concurrency'),
+                          value: concurrent,
+                          underline: const SizedBox.shrink(),
+                          isDense: true,
+                          padding: const EdgeInsets.symmetric(vertical: 7),
+                          iconSize: 16,
+                          iconEnabledColor: themeAccent(context),
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                fontSize: 13,
+                                color: themeAccent(context),
                               ),
-                            ],
-                            selectedItemBuilder: (context) => List.generate(
-                              concurrencyOptions.length + 1,
-                              (_) => Text('$concurrent'),
+                          items: [
+                            for (final i in concurrencyOptions)
+                              DropdownMenuItem(value: i, child: Text('$i')),
+                            const DropdownMenuItem(
+                              value: 0,
+                              child: Text('自定义…'),
                             ),
-                            onChanged: (value) {
-                              if (value == 0) {
-                                editDownloadConcurrency(
-                                  context,
-                                  widget.services,
-                                );
-                              } else if (value != null) {
-                                busy(
-                                  context,
-                                  () => widget.services.updateSettings({
-                                    'concurrent': value,
-                                  }),
-                                );
-                              }
-                            },
+                          ],
+                          selectedItemBuilder: (context) => List.generate(
+                            concurrencyOptions.length + 1,
+                            (_) => Text('$concurrent'),
                           ),
-                        ],
-                      ),
+                          onChanged: (value) {
+                            if (value == 0) {
+                              editDownloadConcurrency(context, widget.services);
+                            } else if (value != null) {
+                              busy(
+                                context,
+                                () => widget.services.updateSettings({
+                                  'concurrent': value,
+                                }),
+                              );
+                            }
+                          },
+                        ),
+                      ],
                     ),
                     TextButton(
                       key: const Key('download-failure-help'),
@@ -348,46 +419,52 @@ class _DownloadsPageState extends State<DownloadsPage>
                         ),
                       ),
                     if (manager.activeCount > 0)
-                      Flexible(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 16),
-                          child: Text(
-                            '${formatBytes(all.where((t) => t.active).fold<int>(0, (n, t) => n + t.speed))}/s',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: themeAccent(context),
-                            ),
-                          ),
+                      Text(
+                        '${formatBytes(all.where((t) => t.active).fold<int>(0, (n, t) => n + t.speed))}/s',
+                        key: const Key('download-total-speed'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: themeAccent(context),
                         ),
                       ),
                   ],
                 ),
               ),
-            if (widget.services.downloadShutdown.supported)
+            if (!inFolder && widget.services.downloadShutdown.supported)
               DownloadCompletionOption(widget.services.downloadShutdown),
             Expanded(
-              child: tasks.isEmpty
+              child: rows.isEmpty
                   ? EmptyPanel(
                       filter == 0
-                          ? '还没有下载任务'
+                          ? inFolder
+                                ? '此文件夹暂无下载记录'
+                                : '还没有下载任务'
                           : '暂无${['', '进行中', '已完成', '失败', '文件异常'][filter]}任务',
-                      '从解析结果或网盘文件列表中添加下载',
+                      inFolder ? '' : '从解析结果或网盘文件列表中添加下载',
                       icon: CupertinoIcons.arrow_down_circle,
                     )
                   : RefreshIndicator(
                       onRefresh: () => files.refresh(force: true),
                       child: ListView.builder(
                         physics: const AlwaysScrollableScrollPhysics(),
-                        key: const PageStorageKey('downloads'),
+                        key: PageStorageKey(
+                          inFolder ? 'download-folder-files' : 'downloads',
+                        ),
                         padding: EdgeInsets.only(
                           bottom: 12 + MediaQuery.paddingOf(context).bottom,
                         ),
-                        itemCount: tasks.length,
-                        findChildIndexCallback: (key) => taskIndices[key],
-                        itemBuilder: (context, index) =>
-                            _row(context, tasks[index]),
+                        itemCount: rows.length,
+                        findChildIndexCallback: (key) => rowIndices[key],
+                        itemBuilder: (context, index) {
+                          final task = rows[index];
+                          final folder = foldersByTask[task.id];
+                          return folder == null
+                              ? _row(context, task)
+                              : _folderRow(
+                                  folder,
+                                  visibleFolderMembers[folder.id]!,
+                                );
+                        },
                       ),
                     ),
             ),
@@ -397,6 +474,91 @@ class _DownloadsPageState extends State<DownloadsPage>
       );
     },
   );
+
+  Widget _folderRow(DownloadFolderGroup folder, List<String> visibleIds) {
+    final label = folder.name;
+    final allSelected = visibleIds.every(_selected.contains);
+    final someSelected = visibleIds.any(_selected.contains);
+    final summary = folder.summary;
+    final platform = folder.tasks.first.spec.platform;
+    final percent = '${(summary.progress * 100).round()}%';
+    void open() {
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => PageFrame(
+            title: label,
+            child: DownloadsPage._folder(
+              widget.services,
+              folder.id,
+              files,
+              onPlay: widget.onPlay,
+              fileActions: _fileActions,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return AppContextMenu<bool>(
+      key: _DownloadFolderKey(folder.id),
+      enabled: !_batching,
+      identity: (_selecting, allSelected),
+      actions: () => [
+        if (!_selecting)
+          const AppMenuAction(
+            value: false,
+            label: '查看文件夹任务',
+            icon: CupertinoIcons.folder_open,
+          ),
+        AppMenuAction(
+          value: true,
+          label: allSelected ? '取消选择此文件夹' : '选择此文件夹',
+          icon: CupertinoIcons.checkmark_circle,
+        ),
+      ],
+      onSelected: (select) => select ? _toggleTasks(visibleIds) : open(),
+      child: TransferTaskRow(
+        rowKey: ValueKey(('download-folder', folder.id)),
+        name: label,
+        directory: true,
+        onTap: _batching
+            ? null
+            : (_selecting ? () => _toggleTasks(visibleIds) : open),
+        onLongPress: _batching || allSelected
+            ? null
+            : () => _toggleTasks(visibleIds),
+        platformMark: platform == null
+            ? const SizedBox.shrink()
+            : PlatformMark(platform: platform, size: 14),
+        subtitle: Text(
+          '已完成 ${summary.completed}/${folder.tasks.length} 个文件 · $percent'
+          '${summary.failed > 0 ? ' · 失败 ${summary.failed}' : ''}'
+          '${summary.speed > 0 ? ' · ${formatBytes(summary.speed)}/s' : ''}',
+          style: TextStyle(fontSize: 11, color: secondary(context)),
+        ),
+        progress: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: LinearProgressIndicator(
+            value: summary.progress,
+            minHeight: 4,
+            semanticsLabel: '文件夹下载进度',
+          ),
+        ),
+        trailing: _selecting
+            ? Checkbox(
+                tristate: true,
+                value: allSelected ? true : (someSelected ? null : false),
+                semanticLabel: '选择 $label',
+                onChanged: _batching ? null : (_) => _toggleTasks(visibleIds),
+              )
+            : Icon(
+                CupertinoIcons.chevron_right,
+                size: 16,
+                color: secondary(context),
+              ),
+      ),
+    );
+  }
 
   Future<void> _showDownloadHelp() async {
     final action = await showDialog<_DownloadHelpAction>(
@@ -1010,6 +1172,12 @@ class _DownloadsPageState extends State<DownloadsPage>
     final statusColor = missing
         ? const Color(0xffff3b30)
         : const Color(0xffff9500);
+    final path = widget._folderId == null
+        ? ''
+        : task.spec.relativePath.replaceAll('\\', '/');
+    final subfolder = path.contains('/')
+        ? path.substring(path.indexOf('/') + 1)
+        : '';
     return Material(
       key: ValueKey(task.id),
       color: _selected.contains(task.id)
@@ -1105,6 +1273,16 @@ class _DownloadsPageState extends State<DownloadsPage>
                       ],
                     ),
                     const SizedBox(height: 4),
+                    if (subfolder.isNotEmpty)
+                      Text(
+                        subfolder,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: secondary(context),
+                        ),
+                      ),
                     if (unavailable)
                       Container(
                         key: ValueKey('file-status-${task.id}'),
@@ -1139,31 +1317,61 @@ class _DownloadsPageState extends State<DownloadsPage>
                           ],
                         ),
                       ),
-                    Text(
-                      done
-                          ? unavailable
-                                ? missing
-                                      ? '文件已被移动或删除'
-                                      : '请检查目录权限或存储设备'
-                                : '${availability.label} · ${formatBytes(task.total)}'
-                          : task.needsUcAuthorization
-                          ? '需要 UC 扫码授权，完成后继续下载'
-                          : task.error.isNotEmpty
-                          ? task.error
-                          : task.phase.isNotEmpty
-                          ? task.phase
-                          : running
-                          ? '${formatBytes(task.downloaded)} / ${task.total > 0 ? formatBytes(task.total) : '未知大小'} · ${formatBytes(task.speed)}/s'
-                          : '${task.status.label} · ${formatBytes(task.downloaded)} / ${formatBytes(task.total)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: task.error.isNotEmpty
-                            ? const Color(0xffff3b30)
-                            : secondary(context),
+                    if (running &&
+                        task.error.isEmpty &&
+                        task.phase.isEmpty &&
+                        !task.needsUcAuthorization)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 2,
+                        children: [
+                          Text(
+                            '${formatBytes(task.downloaded)} / ${task.total > 0 ? formatBytes(task.total) : '未知大小'}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: secondary(context),
+                            ),
+                          ),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${formatBytes(task.speed)}/s',
+                              key: ValueKey('download-speed-${task.id}'),
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: secondary(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Text(
+                        done
+                            ? unavailable
+                                  ? missing
+                                        ? '文件已被移动或删除'
+                                        : '请检查目录权限或存储设备'
+                                  : '${availability.label} · ${formatBytes(task.total)}'
+                            : task.needsUcAuthorization
+                            ? '需要 UC 扫码授权，完成后继续下载'
+                            : task.error.isNotEmpty
+                            ? task.error
+                            : task.phase.isNotEmpty
+                            ? task.phase
+                            : '${task.status.label} · ${formatBytes(task.downloaded)} / ${formatBytes(task.total)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: task.error.isNotEmpty
+                              ? const Color(0xffff3b30)
+                              : secondary(context),
+                        ),
                       ),
-                    ),
                     if (downloadEta(task) case final eta?)
                       Text(
                         eta,
@@ -1537,7 +1745,8 @@ class _DownloadsPageState extends State<DownloadsPage>
                         ListTile(
                           leading: const Icon(CupertinoIcons.doc_text),
                           title: const Text('下载并预览文档'),
-                          onTap: () => Navigator.pop(context, 'document-preview'),
+                          onTap: () =>
+                              Navigator.pop(context, 'document-preview'),
                         ),
                       if (task.status == DownloadStatus.completed &&
                           availability == FileAvailability.present) ...[

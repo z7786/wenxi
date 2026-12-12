@@ -135,6 +135,64 @@ void main() {
     );
   }
 
+  for (final format in ['ass', 'sample']) {
+    test(
+      'Embedded $format subtitles render the chosen text color',
+      () async {
+        MediaKit.ensureInitialized(libmpv: library);
+        final player = Player(
+          configuration: const PlayerConfiguration(libass: true, vo: 'null'),
+        );
+        final backend = MediaKitBackend(video: false, player: player);
+        addTearDown(backend.close);
+        final native = player.platform as NativePlayer;
+        await native.setProperty('ao', 'null');
+        await native.setProperty('vid', 'auto');
+        await native.setProperty('hwdec', 'no');
+        await backend.open(
+          DownloadSpec(
+            url: File('test/fixtures/player-$format.mkv').absolute.path,
+            fileName: 'sample.mkv',
+          ),
+          Duration.zero,
+        );
+        await backend.setSubtitlePresentation(
+          size: 22,
+          height: 180,
+          bottom: 0,
+          textColor: 0xff2020,
+        );
+        await backend.play();
+        await until(() => player.state.position.inMilliseconds >= 1200);
+        await backend.pause();
+        final codec = await ui.instantiateImageCodec(
+          (await backend.screenshot(includeSubtitles: true))!,
+        );
+        final image = (await codec.getNextFrame()).image;
+        try {
+          final bytes = (await image.toByteData())!.buffer.asUint8List();
+          var red = 0;
+          for (var i = 0; i + 3 < bytes.length; i += 4) {
+            if (bytes[i] > 70 &&
+                bytes[i] > bytes[i + 1] * 2 &&
+                bytes[i] > bytes[i + 2] * 2) {
+              red++;
+            }
+          }
+          expect(
+            red,
+            greaterThan(20),
+            reason: 'Chosen red must reach native rendered pixels',
+          );
+        } finally {
+          image.dispose();
+          codec.dispose();
+        }
+      },
+      skip: library == null ? 'Requires pinned libmpv runtime' : false,
+    );
+  }
+
   test(
     'Windows runtime decodes and renders embedded PGS bitmap subtitles',
     () async {

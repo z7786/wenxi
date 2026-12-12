@@ -133,6 +133,7 @@ class FakePlaybackBackend extends PlaybackBackend {
           double height,
           double bottom,
           int? backgroundColor,
+          int textColor,
         })
       >[];
   @override
@@ -142,6 +143,7 @@ class FakePlaybackBackend extends PlaybackBackend {
     required double height,
     required double bottom,
     int? backgroundColor,
+    int textColor = 0xffffff,
   }) async {
     subtitlePresentations.add((
       size: size,
@@ -149,6 +151,7 @@ class FakePlaybackBackend extends PlaybackBackend {
       height: height,
       bottom: bottom,
       backgroundColor: backgroundColor,
+      textColor: textColor,
     ));
   }
 

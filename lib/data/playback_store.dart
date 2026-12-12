@@ -103,6 +103,20 @@ class PlaybackStore {
     });
   }
 
+  Json trackSelectionFor(String? key) => remembersFolder(key)
+      ? store.data.obj('playbackFolders').obj(key!).obj('tracks')
+      : {};
+
+  Future<void> saveTrackSelection(String? key, Json tracks) async {
+    if (!remembersFolder(key)) return;
+    await store.change((draft) {
+      final folders = draft.obj('playbackFolders'), folder = folders.obj(key!);
+      if (!folder.boolean('enabled', true)) return;
+      folder['tracks'] = tracks;
+      _putFolder(draft, folders, key, folder);
+    });
+  }
+
   PlaybackPlaylistOrder orderFor(String? key) {
     if (!remembersFolder(key)) return PlaybackPlaylistOrder.source;
     final order = store.data.obj('playbackFolders').obj(key!).str('order');

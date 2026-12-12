@@ -35,6 +35,7 @@ class CloudFavorite {
     this.sortOrder,
     this.lastOpenedAt = 0,
     this.folderId = '',
+    this.needsAccount = false,
   });
   final String id, directoryId, folderId;
   final BrowseSession session;
@@ -42,7 +43,7 @@ class CloudFavorite {
   final List<(String, String)> trail;
   final int createdAt, lastOpenedAt;
   final int? sortOrder;
-  final bool isShareLink, pinned;
+  final bool isShareLink, pinned, needsAccount;
   final String customName;
   String get name => customName.ifEmpty(file.displayName);
   String get location => isShareLink
@@ -82,6 +83,7 @@ class CloudFavorite {
     if (sortOrder != null) 'sortOrder': sortOrder,
     'lastOpenedAt': lastOpenedAt,
     if (folderId.isNotEmpty) 'folderId': folderId,
+    if (needsAccount) 'needsAccount': true,
   };
   factory CloudFavorite.fromJson(Json j) => CloudFavorite(
     id: j.str('id'),
@@ -98,6 +100,7 @@ class CloudFavorite {
         : null,
     lastOpenedAt: j.integer('lastOpenedAt') > 0 ? j.integer('lastOpenedAt') : 0,
     folderId: j.str('folderId'),
+    needsAccount: j.boolean('needsAccount'),
   );
 }
 
@@ -113,6 +116,56 @@ class CloudFavorites {
   CloudFavorites(this.store, this.cloud);
   final StateStore store;
   final CloudRepository cloud;
+
+  /// Include favorites from older restores that only saved pending records.
+  static List<Json> records(Json data) {
+    final records = {
+      for (final f in data.list('cloudFavorites')) f.str('id'): f,
+    };
+    for (final item in data.list('backupPending')) {
+      for (final f
+          in item.obj('categories').obj('favorites').list('cloudFavorites')) {
+        records.putIfAbsent(f.str('id'), () => {...f, 'needsAccount': true});
+      }
+    }
+    return records.values.toList();
+  }
+
+  /// Pending records share the visible favorite's edits and deletion lifecycle.
+  static void syncPending(Json draft) {
+    final visible = {
+      for (final f in draft.list('cloudFavorites')) f.str('id'): f,
+    };
+    final pending = <Json>[];
+    for (final item in draft.list('backupPending')) {
+      final categories = item.obj('categories');
+      if (categories.containsKey('favorites')) {
+        final section = categories.obj('favorites');
+        final favorites = [
+          for (final f in section.list('cloudFavorites'))
+            if (visible[f.str('id')] case final value?)
+              if (value.boolean('needsAccount')) value,
+        ];
+        if (favorites.isEmpty) {
+          categories.remove('favorites');
+        } else {
+          categories['favorites'] = {...section, 'cloudFavorites': favorites};
+        }
+      }
+      if (categories.isNotEmpty) {
+        pending.add({...item, 'categories': categories});
+      }
+    }
+    draft['backupPending'] = pending;
+  }
+
+  Future<T> _change<T>(T Function(Json) action) => store.change((draft) {
+    draft['cloudFavorites'] = records(draft);
+    final result = action(draft);
+    syncPending(draft);
+    return result;
+  });
+
   List<CloudFavoriteFolder> get folders => store.data
       .list('cloudFavoriteFolders')
       .map(CloudFavoriteFolder.fromJson)
@@ -143,7 +196,7 @@ class CloudFavorites {
 
   Future<String> createFolder(String name) async {
     final id = newId();
-    await store.change((draft) {
+    await _change((draft) {
       final value = _folderName(draft, name);
       final folders = draft.list('cloudFavoriteFolders');
       require(folders.length < 200, '收藏文件夹最多 200 个');
@@ -171,7 +224,7 @@ class CloudFavorites {
     return value;
   }
 
-  Future<void> renameFolder(String id, String name) => store.change((draft) {
+  Future<void> renameFolder(String id, String name) => _change((draft) {
     final value = _folderName(draft, name, id);
     require(
       draft.list('cloudFavoriteFolders').any((f) => f.str('id') == id),
@@ -182,7 +235,7 @@ class CloudFavorites {
         if (f.str('id') == id) {...f, 'name': value} else f,
     ];
   });
-  Future<void> deleteFolder(String id) => store.change((draft) {
+  Future<void> deleteFolder(String id) => _change((draft) {
     draft['cloudFavoriteFolders'] = [
       for (final f in draft.list('cloudFavoriteFolders'))
         if (f.str('id') != id) f,
@@ -192,25 +245,24 @@ class CloudFavorites {
         if (f.str('folderId') == id) {...f, 'folderId': ''} else f,
     ];
   });
-  Future<void> moveToFolder(String id, String folderId) =>
-      store.change((draft) {
-        _requireFolder(draft, folderId);
-        require(
-          draft.list('cloudFavorites').any((f) => f.str('id') == id),
-          '收藏已移除',
-        );
-        draft['cloudFavorites'] = [
-          for (final f in draft.list('cloudFavorites'))
-            if (f.str('id') == id) {...f, 'folderId': folderId} else f,
-        ];
-      });
+  Future<void> moveToFolder(String id, String folderId) => _change((draft) {
+    _requireFolder(draft, folderId);
+    require(
+      draft.list('cloudFavorites').any((f) => f.str('id') == id),
+      '收藏已移除',
+    );
+    draft['cloudFavorites'] = [
+      for (final f in draft.list('cloudFavorites'))
+        if (f.str('id') == id) {...f, 'folderId': folderId} else f,
+    ];
+  });
 
   static void _requireFolder(Json draft, String folderId) => require(
     folderId.isEmpty ||
         draft.list('cloudFavoriteFolders').any((f) => f.str('id') == folderId),
     '收藏分类已删除，请重新选择',
   );
-  Object? _orderedSource, _idsSource;
+  Object? _orderedSource, _idsSource, _orderedPending, _idsPending;
   CloudFavoriteSort? _orderedSort;
   List<CloudFavorite> _orderedSnapshot = const [];
   Set<String> _ids = const {};
@@ -219,8 +271,11 @@ class CloudFavorites {
 
   List<CloudFavorite> get all {
     final source = store.data['cloudFavorites'], order = sort;
-    if (!identical(source, _orderedSource) || order != _orderedSort) {
+    if (!identical(source, _orderedSource) ||
+        !identical(store.data['backupPending'], _orderedPending) ||
+        order != _orderedSort) {
       _orderedSource = source;
+      _orderedPending = store.data['backupPending'];
       _orderedSort = order;
       _orderedSnapshot = List.unmodifiable(_ordered(store.data, order));
     }
@@ -229,21 +284,17 @@ class CloudFavorites {
 
   Set<String> get _favoriteIds {
     final source = store.data['cloudFavorites'];
-    if (!identical(source, _idsSource)) {
+    if (!identical(source, _idsSource) ||
+        !identical(store.data['backupPending'], _idsPending)) {
       _idsSource = source;
-      _ids = store.data
-          .list('cloudFavorites')
-          .map((favorite) => favorite.str('id'))
-          .toSet();
+      _idsPending = store.data['backupPending'];
+      _ids = records(store.data).map((favorite) => favorite.str('id')).toSet();
     }
     return _ids;
   }
 
   static List<CloudFavorite> _ordered(Json data, CloudFavoriteSort sort) {
-    final favorites = data
-        .list('cloudFavorites')
-        .map(CloudFavorite.fromJson)
-        .toList();
+    final favorites = records(data).map(CloudFavorite.fromJson).toList();
     final positions = {
       for (final (index, favorite) in favorites.indexed) favorite.id: index,
     };
@@ -292,7 +343,7 @@ class CloudFavorites {
   Future<void> reorder(List<String> visibleIds) {
     final requested = List<String>.of(visibleIds);
     require(requested.toSet().length == requested.length, '收藏排序不能包含重复项');
-    return store.change((draft) {
+    return _change((draft) {
       final current = _ordered(
         draft,
         CloudFavoriteSort.fromName(draft.str('cloudFavoriteSort')),
@@ -315,7 +366,7 @@ class CloudFavorites {
     });
   }
 
-  Future<void> setPinned(String id, bool pinned) => store.change((draft) {
+  Future<void> setPinned(String id, bool pinned) => _change((draft) {
     final favorites = draft.list('cloudFavorites');
     final index = favorites.indexWhere((favorite) => favorite.str('id') == id);
     require(index >= 0, '该收藏已移除，请刷新后重试');
@@ -395,7 +446,7 @@ class CloudFavorites {
       );
     }
     final id = key(session, file, isShareLink: isShareLink);
-    return store.change((draft) {
+    return _change((draft) {
       final favorites = draft.list('cloudFavorites');
       if (favorites.any((e) => e.str('id') == id)) {
         draft['cloudFavorites'] = favorites
@@ -441,7 +492,7 @@ class CloudFavorites {
     });
   }
 
-  Future<void> remove(String id) => store.change((draft) {
+  Future<void> remove(String id) => _change((draft) {
     draft['cloudFavorites'] = draft
         .list('cloudFavorites')
         .where((e) => e.str('id') != id)
@@ -451,7 +502,7 @@ class CloudFavorites {
   Future<void> rename(String id, String name) => edit(id, name: name);
 
   Future<void> edit(String id, {required String name, String? folderId}) =>
-      store.change((draft) {
+      _change((draft) {
         final value = name.trim();
         require(value.runes.length <= 80, '收藏名称最多 80 个字符');
         require(!RegExp(r'[\x00-\x1f\x7f]').hasMatch(value), '收藏名称不能包含换行或控制字符');
@@ -479,6 +530,7 @@ class CloudFavorites {
     })
   >
   open(CloudFavorite favorite) => cloud.withSession(favorite.session, () async {
+    require(!favorite.needsAccount, '请先关联收藏所属的网盘账号');
     final previous = favorite.session;
     cloud.ensureAvailable(previous.platform);
     if (previous.accountId?.isNotEmpty == true) {

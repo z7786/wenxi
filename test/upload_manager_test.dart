@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:asterlink/core/json.dart';
@@ -12,6 +13,7 @@ import 'package:asterlink/data/uploads/upload_concurrency.dart';
 import 'package:asterlink/domain/models.dart';
 import 'package:asterlink/domain/uploads.dart';
 import 'package:asterlink/upload/upload_manager.dart';
+import 'package:asterlink/upload/upload_sources.dart';
 import 'package:asterlink/upload/upload_task.dart';
 import 'support.dart';
 
@@ -113,6 +115,106 @@ void main() {
     manager.dispose();
     await root.delete(recursive: true);
   });
+
+  test(
+    'Android selection retries from its original Download URI after restart',
+    () async {
+      const channel = MethodChannel('test/android-upload-queue');
+      const uri =
+          'content://com.android.providers.downloads.documents/document/msf%3A1';
+      const name = '下载的文件.txt';
+      const metadata = {
+        'name': name,
+        'size': 3,
+        'modifiedAt': 1234,
+        'mimeType': 'text/plain',
+      };
+      final calls = <String>[];
+      var denied = false;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        switch (call.method) {
+          case 'uploadPickFiles':
+            return [uri];
+          case 'uploadStat':
+            expect(call.arguments['path'], uri);
+            if (denied) {
+              throw PlatformException(
+                code: 'permission',
+                message: '权限已失效，请重新选择',
+              );
+            }
+            return metadata;
+          case 'uploadOpenRead':
+            expect(call.arguments, {'path': uri, 'offset': 0});
+            return 'reader';
+          case 'uploadRead':
+            expect(call.arguments, {'id': 'reader', 'length': 3});
+            return Uint8List.fromList([1, 2, 3]);
+          case 'uploadCloseRead':
+            expect(call.arguments, {'id': 'reader'});
+            return null;
+          default:
+            throw StateError('Unexpected call ${call.method}');
+        }
+      });
+      final sources = UploadSources(
+        android: true,
+        ios: false,
+        channel: channel,
+      );
+      await manager.close();
+      manager.dispose();
+      manager = UploadManager(store: store, cloud: cloud, sources: sources);
+      final selected = await sources.pickFiles();
+      expect(selected.files, isEmpty);
+      provider.hold = Completer<void>();
+      final id = (await manager.enqueue(
+        session,
+        '0',
+        'Root',
+        selected.files,
+        documents: selected.documents,
+      )).single;
+      await until(() => provider.started.length == 1);
+      await manager.cancel(id);
+      await manager.close();
+      manager.dispose();
+      expect(calls, isNot(contains('uploadOpenRead')));
+      expect(store.data.list('uploadTasks').single['path'], uri);
+
+      provider.hold = null;
+      manager = UploadManager(
+        store: store,
+        cloud: cloud,
+        sources: UploadSources(android: true, ios: false, channel: channel),
+      );
+      await manager.initialize();
+      expect(manager.task(id)!.mimeType, 'text/plain');
+      expect(manager.task(id)!.status, UploadStatus.cancelled);
+      denied = true;
+      var finished = manager.completions.stream.first;
+      await manager.retry(id);
+      expect((await finished).status, UploadStatus.failed);
+      expect(manager.task(id)!.error, contains('权限已失效'));
+      expect(provider.started, [name]);
+
+      denied = false;
+      finished = manager.completions.stream.first;
+      await manager.retry(id);
+      expect((await finished).status, UploadStatus.completed);
+      expect(provider.files.single.name, name);
+      expect(calls.where((call) => call == 'uploadPickFiles'), hasLength(1));
+      expect(
+        calls.where((call) => call.startsWith('uploadOpen')),
+        hasLength(1),
+      );
+      expect(calls.where((call) => call == 'uploadCloseRead'), hasLength(1));
+    },
+  );
 
   test('live file limit is shared with other upload work', () async {
     await manager.close();
@@ -261,6 +363,40 @@ void main() {
     ])).single;
     await until(() => manager.task(another)!.status == UploadStatus.completed);
   });
+
+  test(
+    'picker cache survives a failed upload and is cleaned after retry',
+    () async {
+      await manager.close();
+      manager.dispose();
+      manager = UploadManager(
+        store: store,
+        cloud: cloud,
+        sources: UploadSources(
+          android: true,
+          temporaryDirectory: () async => root,
+        ),
+      );
+      final cache = Directory(
+        p.join(root.path, '12345678-1234-1234-1234-123456789abc'),
+      );
+      await cache.create();
+      final copy = await File(
+        p.join(cache.path, 'picked.txt'),
+      ).writeAsString('picked');
+      provider.fail = true;
+      final id = (await manager.enqueue(session, '0', 'Root', [
+        XFile(copy.path),
+      ])).single;
+      await until(() => manager.task(id)!.status == UploadStatus.failed);
+      expect(await copy.exists(), isTrue);
+
+      provider.fail = false;
+      await manager.retry(id);
+      await until(() => manager.task(id)!.status == UploadStatus.completed);
+      await until(() => !cache.existsSync());
+    },
+  );
 
   test(
     'cancel active request continues queue and never reports late success',

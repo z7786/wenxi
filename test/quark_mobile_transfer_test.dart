@@ -165,6 +165,8 @@ class _Fixture {
           'success': true,
           'data': {if (!missingKps) 'mobilekps': _kps},
         });
+      case '/1/clouddrive/chat/conv/list':
+        return _ok({'conversations': []});
       case '/1/clouddrive/config':
         return _ok({});
       case '/1/clouddrive/share/sharepage/token':

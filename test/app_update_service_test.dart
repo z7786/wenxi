@@ -58,6 +58,12 @@ void main() {
           final http = FakeHttp((r) {
             final mobile = r.uri.host == 'drive-m.quark.cn';
             switch (r.uri.path) {
+              case '/1/clouddrive/chat/conv/list':
+                return jsonResponse({
+                  'status': 200,
+                  'code': 0,
+                  'data': {'conversations': []},
+                });
               case '/account/info':
                 return jsonResponse({
                   'success': true,

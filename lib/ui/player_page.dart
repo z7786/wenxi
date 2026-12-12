@@ -93,7 +93,6 @@ class _PlayerPageState extends State<PlayerPage>
   double _nativeSubtitleHeight = 0,
       _nativeSubtitleWidth = 0,
       _nativeSubtitleBottom = 0,
-      _nativeSubtitleLift = 0,
       _nativeSubtitleSize = 22;
   bool _lockVisible = false;
   late final AnimationController _chrome;
@@ -147,7 +146,7 @@ class _PlayerPageState extends State<PlayerPage>
       _pinchRotationDelta = 0;
   Offset _pinchInitialFocal = Offset.zero, _pinchInitialOffset = Offset.zero;
   Size _pinchViewport = Size.zero;
-  PlaybackPreferences? _pinchPreview;
+  PlaybackPreferences? _pinchPreview, _pinchOrigin;
   int? _pinchPreviewFrame;
   Timer? _pinchResetTimer;
   bool _pinchResetVisible = false, _pinchResetShown = false;
@@ -409,13 +408,12 @@ class _PlayerPageState extends State<PlayerPage>
               size: _nativeSubtitleSize,
               width: _nativeSubtitleWidth,
               height: _nativeSubtitleHeight,
+              textColor: controller.preferences.subtitleColor,
               backgroundColor: controller.preferences.subtitleBackgroundArgb,
-              bottom:
-                  ((_nativeSubtitleBottom +
-                              _nativeSubtitleLift *
-                                  (visible && !locked ? 1 : 0)) /
-                          _nativeSubtitleHeight)
-                      .clamp(0, .6),
+              bottom: (_nativeSubtitleBottom / _nativeSubtitleHeight).clamp(
+                0,
+                .6,
+              ),
             )
             .catchError((Object error, StackTrace stack) {
               DiagnosticLog.error('player.subtitle_layout', error, stack);
@@ -535,7 +533,7 @@ class _PlayerPageState extends State<PlayerPage>
         !device.supportsBrightness) {
       return Future.value();
     }
-    final folder = controller.folderKey;
+    final folder = controller.brightnessKey;
     final saved = controller.history.brightnessFor(folder);
     final state = (folder, controller.remembersFolder, saved);
     if (_brightnessState == state) return _brightnessWork;
@@ -1234,6 +1232,33 @@ class _PlayerPageState extends State<PlayerPage>
     }
     _surfaceTouches[event.pointer] = event.localPosition;
     if (_surfaceTouches.length < 2) return;
+    if (_surfaceTouches.length > 2) {
+      // System screenshot gestures own the whole sequence once a third finger
+      // arrives. Do not resume zoom when only two fingers remain.
+      _discardPinchPreview();
+      final origin = _pinchOrigin;
+      final restore = _pinching && _pinchGeneration == controller.generation;
+      _pinching = _pinchChanged = false;
+      _pinchOrigin = null;
+      _hidePinchReset(refresh: false);
+      _hudTimer?.cancel();
+      if (restore && origin != null) {
+        _run(
+          () => controller.updatePreferences(
+            controller.preferences.copyWith(
+              videoScale: origin.videoScale,
+              videoOffsetX: origin.videoOffsetX,
+              videoOffsetY: origin.videoOffsetY,
+              videoRotation: origin.videoRotation,
+            ),
+            save: false,
+          ),
+        );
+      }
+      setState(() => hud = '');
+      _clearTapSequence();
+      return;
+    }
     if (!_multiTouch) {
       // Finish any adjustment made before the second finger arrived, but never
       // commit its seek preview. The remainder of this touch sequence is zoom.
@@ -1254,19 +1279,13 @@ class _PlayerPageState extends State<PlayerPage>
         _pinchChanged = false;
         _pinchResetShown = false;
         _pinchGeneration = controller.generation;
+        _pinchOrigin = controller.preferences;
         _rebasePinch();
         _hudTimer?.cancel();
-        setState(() {
-          hud = '缩放  ${(_pinchInitialScale * 100).round()}%';
-        });
+        setState(() => hud = '');
       } else if (locked) {
         _showLock();
       }
-    } else if (_pinching) {
-      // Keep the last preview, then suspend all transforms while three fingers
-      // are down. Rebase the focal point and angle when two remain.
-      _flushPinchPreview();
-      _pinchInitialSpan = 0;
     }
     if (_multiTouch) _clearTapSequence();
   }
@@ -1515,7 +1534,8 @@ class _PlayerPageState extends State<PlayerPage>
     if (save) {
       _run(() => controller.updatePreferences(controller.preferences));
     }
-    if (refresh && mounted) {
+    _pinchOrigin = null;
+    if (save && refresh && mounted) {
       _showHud(_pinchHud(controller.preferences));
     } else {
       _hudTimer?.cancel();
@@ -1573,7 +1593,7 @@ class _PlayerPageState extends State<PlayerPage>
     if (startX >= sideWidth && startX <= _viewportWidth - sideWidth) return;
     _verticalActive = true;
     _brightnessDrag = startX < sideWidth;
-    _brightnessFolder = controller.folderKey;
+    _brightnessFolder = controller.brightnessKey;
     _brightnessChanged = false;
     _verticalInitial = _brightnessDrag
         ? device.brightness
@@ -2432,6 +2452,7 @@ class _PlayerPageState extends State<PlayerPage>
                   0,
                   .6,
                 ),
+                textColor: controller.preferences.subtitleColor,
                 backgroundColor: controller.preferences.subtitleBackgroundArgb,
               );
             }
@@ -3486,19 +3507,6 @@ class _PlayerPageState extends State<PlayerPage>
                   final captions = state.subtitle
                       .where((line) => line.trim().isNotEmpty)
                       .join('\n');
-                  final controlsHeight = device.isTelevision
-                      ? 190.0 * _chromePreferences.controlsScale +
-                            (box.maxHeight * .05).clamp(12.0, 27.0)
-                      : 100.0 * _chromePreferences.controlsScale +
-                            insets.bottom +
-                            (_separateTimeline(
-                                  (box.maxWidth - insets.horizontal) /
-                                          _chromePreferences.controlsScale -
-                                      32,
-                                  media.textScaler,
-                                )
-                                ? media.textScaler.scale(12) * 1.4 + 4
-                                : 0);
                   final captionBottom = pip
                       ? desktopPip
                             ? 54.0
@@ -3512,17 +3520,9 @@ class _PlayerPageState extends State<PlayerPage>
                                 insets.bottom,
                           ),
                         );
-                  final captionLift = pip
-                      ? 0.0
-                      : math.max(
-                          0.0,
-                          math.min(box.maxHeight * .55, controlsHeight) -
-                              captionBottom,
-                        );
                   _nativeSubtitleHeight = box.maxHeight;
                   _nativeSubtitleWidth = box.maxWidth;
                   _nativeSubtitleBottom = captionBottom;
-                  _nativeSubtitleLift = captionLift;
                   _nativeSubtitleSize = pip
                       ? 12
                       : controller.preferences.subtitleSize;
@@ -3664,22 +3664,15 @@ class _PlayerPageState extends State<PlayerPage>
                           right: 16,
                           bottom: captionBottom,
                           child: IgnorePointer(
-                            child: AnimatedBuilder(
-                              animation: _chrome,
-                              builder: (_, child) => Transform.translate(
-                                offset: Offset(0, -captionLift * _chrome.value),
-                                child: child,
-                              ),
-                              child: SubtitleCaption(
-                                text: captions,
-                                textKey: const Key('player-captions'),
-                                size: pip
-                                    ? 12
-                                    : controller.preferences.subtitleSize,
-                                backgroundColor: controller
-                                    .preferences
-                                    .subtitleBackgroundArgb,
-                              ),
+                            child: SubtitleCaption(
+                              text: captions,
+                              textKey: const Key('player-captions'),
+                              textColor: controller.preferences.subtitleColor,
+                              size: pip
+                                  ? 12
+                                  : controller.preferences.subtitleSize,
+                              backgroundColor:
+                                  controller.preferences.subtitleBackgroundArgb,
                             ),
                           ),
                         ),

@@ -89,7 +89,7 @@ class UploadManager extends ChangeNotifier {
               : '上次上传已中断，重新上传会从头开始；请先检查目标目录';
         }
         _tasks.add(t);
-        _fresh.add(t.id);
+        if (t.status != UploadStatus.completed) _fresh.add(t.id);
         // This also sanitizes old sessions and repairs outdated task formats.
         changed = changed || !equality.equals(value, t.toJson());
       } catch (e, stack) {
@@ -98,6 +98,11 @@ class UploadManager extends ChangeNotifier {
       }
     }
     if (changed) await _save();
+    for (final task in _tasks.where(
+      (t) => t.status == UploadStatus.completed,
+    )) {
+      await _releaseSource(task);
+    }
   }
 
   Future<List<String>> enqueue(
@@ -106,6 +111,7 @@ class UploadManager extends ChangeNotifier {
     String folderName,
     List<XFile> files, {
     List<UploadFolder> folders = const [],
+    List<String> documents = const [],
   }) => _commands.run(() async {
     require(!_closing, '上传管理已关闭');
     await initialize();
@@ -156,11 +162,8 @@ class UploadManager extends ChangeNotifier {
       );
     }
 
-    for (final file in files) {
-      final size = await file.length(), modified = await file.lastModified();
-      require(file.path.isNotEmpty, '无法保留所选文件，请重新选择');
-      // Validate the file name before committing a task.
-      UploadFile(name: file.name, size: size, read: file.openRead);
+    void addFile(String path, UploadFile file) {
+      require(path.isNotEmpty, '无法保留所选文件，请重新选择');
       checkName(file.name);
       added.add(
         UploadTask(
@@ -169,14 +172,30 @@ class UploadManager extends ChangeNotifier {
           parent: parent,
           folderName: folderName,
           accountName: accountName,
-          path: file.path,
+          path: path,
           name: file.name,
-          size: size,
-          modifiedAt: modified.millisecondsSinceEpoch,
+          size: file.size,
+          modifiedAt: file.modifiedAt.millisecondsSinceEpoch,
           createdAt: DateTime.now().millisecondsSinceEpoch,
-          mimeType: file.mimeType ?? 'application/octet-stream',
+          mimeType: file.mimeType,
         ),
       );
+    }
+
+    for (final file in files) {
+      addFile(
+        file.path,
+        UploadFile(
+          name: file.name,
+          size: await file.length(),
+          modifiedAt: await file.lastModified(),
+          mimeType: file.mimeType ?? 'application/octet-stream',
+          read: file.openRead,
+        ),
+      );
+    }
+    for (final location in documents) {
+      addFile(location, await sources.describeDocument(location));
     }
     for (final folder in folders) {
       checkName(folder.name);
@@ -281,10 +300,17 @@ class UploadManager extends ChangeNotifier {
       _publishing = true;
       _pulse = (() async {
         try {
-          await foreground?.call();
-          await _save();
-        } catch (e) {
-          await stopAll(reason: '后台上传服务已中断，请返回应用后重新上传');
+          try {
+            await foreground?.call();
+          } catch (e) {
+            await stopAll(reason: '后台上传服务已中断，请返回应用后重新上传');
+            return;
+          }
+          try {
+            await _save();
+          } catch (e, s) {
+            DiagnosticLog.error('upload.heartbeat_save_failed', e, s);
+          }
         } finally {
           _publishing = false;
         }
@@ -374,23 +400,9 @@ class UploadManager extends ChangeNotifier {
             t.status = UploadStatus.completed;
             return;
           }
-          final file = _sources[t.id] ?? XFile(t.path, name: t.name);
-          Future<void> validate() async {
-            guard();
-            try {
-              require(
-                await file.length() == t.size &&
-                    (await file.lastModified()).millisecondsSinceEpoch ==
-                        t.modifiedAt,
-                '本地文件已变化，请重新选择上传',
-              );
-            } on FileSystemException {
-              throw const AppException('本地文件已移走或缓存已清理，请重新选择上传');
-            }
-            guard();
-          }
-
-          await validate();
+          final file = _openFile(t);
+          await file.validate!();
+          guard();
           DiagnosticLog.event(
             'upload.file.start',
             fields: {'platform': t.session.platform.key, 'bytes': t.size},
@@ -399,14 +411,7 @@ class UploadManager extends ChangeNotifier {
             () => cloud.upload(
               t.session,
               t.parent,
-              UploadFile(
-                name: t.name,
-                size: t.size,
-                mimeType: t.mimeType,
-                modifiedAt: DateTime.fromMillisecondsSinceEpoch(t.modifiedAt),
-                read: file.openRead,
-                validate: validate,
-              ),
+              file,
               onProgress: (p) {
                 guard();
                 final now = watch.elapsedMilliseconds,
@@ -472,8 +477,43 @@ class UploadManager extends ChangeNotifier {
       // A cancelled commit may still have reached the provider. Refresh rather
       // than claiming that cancellation removed the remote file.
       completions.add(t);
-      if (t.status == UploadStatus.completed) _sources.remove(t.id);
+      if (t.status == UploadStatus.completed) {
+        _sources.remove(t.id);
+        await _releaseSource(t);
+      }
     }
+  }
+
+  UploadFile _openFile(UploadTask task) {
+    if (sources.isDocument(task.path)) {
+      return sources.openDocument(
+        task.path,
+        name: task.name,
+        size: task.size,
+        modifiedAt: task.modifiedAt,
+        mimeType: task.mimeType,
+      );
+    }
+    final file = _sources[task.id] ?? XFile(task.path, name: task.name);
+    return UploadFile(
+      name: task.name,
+      size: task.size,
+      mimeType: task.mimeType,
+      modifiedAt: DateTime.fromMillisecondsSinceEpoch(task.modifiedAt),
+      read: file.openRead,
+      validate: () async {
+        try {
+          require(
+            await file.length() == task.size &&
+                (await file.lastModified()).millisecondsSinceEpoch ==
+                    task.modifiedAt,
+            '本地文件已变化，请重新选择上传',
+          );
+        } on FileSystemException {
+          throw const AppException('本地文件已移走或缓存已清理，请重新选择上传');
+        }
+      },
+    );
   }
 
   Future<void> _runFolder(UploadTask task, void Function() guard) async {
@@ -791,6 +831,23 @@ class UploadManager extends ChangeNotifier {
     _schedule();
   });
 
+  Future<void> _releaseSource(UploadTask task) async {
+    if (task.isFolder ||
+        _tasks.any(
+          (other) =>
+              other != task &&
+              other.path == task.path &&
+              other.status != UploadStatus.completed,
+        )) {
+      return;
+    }
+    try {
+      await sources.releasePickedFile(task.path);
+    } catch (error, stack) {
+      DiagnosticLog.error('upload.source_cleanup_failed', error, stack);
+    }
+  }
+
   Future<void> remove(String id) async {
     final t = task(id);
     require(t == null || !t.active, '请先取消上传');
@@ -798,6 +855,7 @@ class UploadManager extends ChangeNotifier {
     _tasks.remove(t);
     _sources.remove(id);
     _fresh.remove(id);
+    if (t != null) await _releaseSource(t);
     await _save();
     notifyListeners();
   }
@@ -809,7 +867,17 @@ class UploadManager extends ChangeNotifier {
       ))
         if (_runs[task.id] case final run?) run.done.future,
     ]);
-    _tasks.removeWhere((t) => t.status == UploadStatus.completed);
+    for (final task in _tasks.where(
+      (t) => t.status == UploadStatus.completed,
+    )) {
+      await _releaseSource(task);
+    }
+    _tasks.removeWhere((t) {
+      if (t.status != UploadStatus.completed) return false;
+      _sources.remove(t.id);
+      _fresh.remove(t.id);
+      return true;
+    });
     await _save();
     notifyListeners();
   }

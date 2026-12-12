@@ -11,6 +11,7 @@ import '../../download/download_request.dart';
 import '../http.dart';
 import '../state_store.dart';
 import 'quark_uc.dart';
+import 'quark_playback.dart';
 
 class UcOriginalContentMismatch extends AppException {
   const UcOriginalContentMismatch() : super('UC 返回的内容与所选文件不一致，可能受到外部播放或会员限制');
@@ -385,8 +386,8 @@ class CookieCloudConnector extends QuarkUcConnector {
       }
       throw AccountLoginRequired(
         quark
-            ? '夸克游客不支持超过50MB文件下载，请登录夸克网盘再试'
-            : '${platform.shortName}此文件不支持游客下载，请登录后重试',
+            ? '夸克游客不支持该文件下载，请登录夸克网盘并重新解析分享链接再下载'
+            : 'UC 此文件不支持游客下载，请登录UC网盘并重新解析分享链接再下载',
       );
     }
     if (!accountEnabled) {
@@ -751,7 +752,7 @@ class CookieCloudConnector extends QuarkUcConnector {
       expectedSize: expectedSize,
       checksumType: spec.checksumType,
       checksumValue: spec.checksumValue,
-      headers: headers(''),
+      headers: {...spec.headers, 'Cookie': headers('')['Cookie']!},
       cleanup: spec.cleanup,
     );
   });
@@ -975,7 +976,7 @@ class _CookieCloudHttp extends JsonHttp {
   Future<bool> _refresh() {
     checkpoint();
     final session = current!, owner = current!.owner;
-    if (!quark || owner == null) return _refreshSession();
+    if (owner == null) return _refreshSession();
     final accounts = store;
     final accountId = accounts is Vault
         ? accounts.accountId(platform) ?? owner.label
@@ -999,8 +1000,6 @@ class _CookieCloudHttp extends JsonHttp {
         });
     return RequestScope.cancellable(pending);
   }
-
-  bool get quark => platform == CloudPlatform.quark;
 
   Future<bool> _refreshSession() async {
     final session = current!;
@@ -1093,7 +1092,13 @@ class _CookieCloudHttp extends JsonHttp {
         headers: {
           ...headers,
           'Cookie': sentCookie,
-          'User-Agent': cloud ? apiUserAgent : webUserAgent,
+          'User-Agent': cloud
+              ? platform == CloudPlatform.quark &&
+                        headers['User-Agent'] ==
+                            QuarkPlaybackSource.downloadApiUa
+                    ? QuarkPlaybackSource.downloadApiUa
+                    : apiUserAgent
+              : webUserAgent,
         },
         followRedirects: followRedirects,
         contentType: contentType,

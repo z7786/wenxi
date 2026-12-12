@@ -40,6 +40,8 @@ const cloudEntries = <(String, String, CloudPlatform?)>[
   ('pikpak', 'PikPak网盘', CloudPlatform.pikpak),
   ('github', 'GitHub', CloudPlatform.github),
   ('webdav', 'WebDAV', CloudPlatform.webdav),
+  ('ftp', 'FTP', CloudPlatform.ftp),
+  ('smb', 'SMB', CloudPlatform.smb),
 ];
 
 class CloudPage extends StatelessWidget {
@@ -77,7 +79,7 @@ class CloudPage extends StatelessWidget {
       await openLogin(context, services, platform);
       if (platform != CloudPlatform.lanzou &&
               platform != CloudPlatform.github &&
-              platform != CloudPlatform.webdav ||
+              !platform.isNetworkStorage ||
           !context.mounted ||
           !LoginCredentials.stored(
             platform,
@@ -233,7 +235,7 @@ class CloudPage extends StatelessWidget {
             if (stored) ...[
               AppMenuAction(
                 value: 'refresh',
-                label: platform == CloudPlatform.webdav
+                label: platform.isNetworkStorage
                     ? '检查连接'
                     : platform == CloudPlatform.github
                     ? '刷新账号信息'
@@ -465,14 +467,14 @@ class CloudPage extends StatelessWidget {
                           Text(
                             active
                                 ? services.accountLoading.contains(platform)
-                                      ? platform == CloudPlatform.webdav
+                                      ? platform.isNetworkStorage
                                             ? '正在检查连接…'
                                             : '正在读取容量…'
                                       : services.accountErrors[platform] ??
                                             account?.nickname ??
                                             credential?.field('nickname') ??
                                             '已登录'
-                                : platform == CloudPlatform.webdav
+                                : platform?.isNetworkStorage == true
                                 ? '连接服务器与备份目录'
                                 : '未登录',
                             style: TextStyle(

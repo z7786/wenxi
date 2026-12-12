@@ -15,9 +15,7 @@ import '../../diagnostics/app_log.dart';
 part 'uploads/quark_upload.dart';
 
 class QuarkUcCapacityExceeded extends AppException {
-  const QuarkUcCapacityExceeded([
-    super.message = '网盘空间不足，可尝试打开实用性功能的突破文件大小限制再试',
-  ]);
+  const QuarkUcCapacityExceeded([super.message = '网盘空间不足，请清理网盘空间后重试']);
 }
 
 /// Related protocols share mapping code; UC session and transfer parameters stay explicit.
@@ -409,7 +407,7 @@ class QuarkUcConnector extends CloudConnector {
             expectedSize: item.integer('size', file.size),
             checksumType: checksum.isEmpty ? file.hashType : 'md5',
             checksumValue: checksum.isEmpty ? file.hashValue : checksum,
-            headers: headers(cookie),
+            headers: resolvedDownloadHeaders(item, cookie),
             cleanup: cleanup,
           );
         },
@@ -444,6 +442,9 @@ class QuarkUcConnector extends CloudConnector {
     cookie,
     {'sys': 'win32', 've': quark ? '3.23.2' : '1.6.1'},
   );
+
+  Map<String, String> resolvedDownloadHeaders(Json item, String cookie) =>
+      headers(cookie);
 
   Future<String> _folder(String parent, String name, String cookie) async {
     final data = await post('file', {

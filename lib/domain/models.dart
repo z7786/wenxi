@@ -55,7 +55,9 @@ enum CloudPlatform {
     'raw.githubusercontent.com',
     'codeload.github.com',
   ]),
-  webdav('WebDAV', 'WebDAV', 'WebDAV', 'webdav', []);
+  webdav('WebDAV', 'WebDAV', 'WebDAV', 'webdav', []),
+  ftp('FTP', 'FTP', 'FTP', 'ftp', []),
+  smb('SMB', 'SMB', 'SMB', 'smb', []);
 
   const CloudPlatform(
     this.key,
@@ -66,13 +68,14 @@ enum CloudPlatform {
   );
   final String key, label, shortName, icon;
   final List<String> hosts;
+  bool get isNetworkStorage => this == webdav || this == ftp || this == smb;
   bool get requiresAccount => true;
   bool get canCreateFolder => true;
   bool get supportsFamilyCloud =>
       this == tianyi || this == c139 || this == wopan;
   bool get supportsPersonalSpaces => this == aliyun || this == ctfile;
   bool get supportsShareParsing =>
-      this != ilanzou && this != weiyun && this != webdav;
+      this != ilanzou && this != weiyun && !isNetworkStorage;
   bool get shareRequiresAccount => !{
     baidu,
     lanzou,
@@ -92,7 +95,7 @@ enum CloudPlatform {
       this != weiyun &&
       this != wopan &&
       this != github &&
-      this != webdav;
+      !isNetworkStorage;
   String get shareUnavailableMessage => '$label暂不支持分享解析，请在网盘页登录后浏览个人文件';
   bool get exactFileSize =>
       this != ilanzou && this != lanzou && this != feijipan;
@@ -413,6 +416,8 @@ class BrowseSession {
   Map<String, String> get spaceMetadata => {
     if (platform == CloudPlatform.webdav && meta('webdavRoot').isNotEmpty)
       'webdavRoot': meta('webdavRoot'),
+    if (platform.isNetworkStorage && meta('networkRoot').isNotEmpty)
+      'networkRoot': meta('networkRoot'),
     if (isFamily) 'familyId': familyId,
     if (isFamily) 'familyName': meta('familyName'),
     if (personalSpaceId.isNotEmpty) 'driveId': personalSpaceId,
@@ -496,6 +501,7 @@ class DownloadSpec {
     required this.url,
     required this.fileName,
     this.relativePath = '',
+    this.folderBatchId = '',
     this.headers = const {},
     this.expectedSize = 0,
     this.checksumType,
@@ -509,7 +515,7 @@ class DownloadSpec {
     this.networkPolicy,
     this.maxPlaybackConnections,
   });
-  final String url, fileName, relativePath;
+  final String url, fileName, relativePath, folderBatchId;
   final Map<String, String> headers;
   final int expectedSize;
   final String? checksumType, checksumValue, profile;
@@ -531,6 +537,7 @@ class DownloadSpec {
     String? url,
     Map<String, String>? headers,
     String? relativePath,
+    String? folderBatchId,
     Json? source,
     String? fileName,
     DownloadCleanup? cleanup,
@@ -541,6 +548,7 @@ class DownloadSpec {
     url: url ?? this.url,
     fileName: fileName ?? this.fileName,
     relativePath: relativePath ?? this.relativePath,
+    folderBatchId: folderBatchId ?? this.folderBatchId,
     headers: headers ?? this.headers,
     expectedSize: expectedSize,
     checksumType: checksumType,
@@ -558,6 +566,7 @@ class DownloadSpec {
     'url': url,
     'fileName': fileName,
     'relativePath': relativePath,
+    if (folderBatchId.isNotEmpty) 'folderBatchId': folderBatchId,
     'headers': headers,
     'expectedSize': expectedSize,
     'checksumType': checksumType,
@@ -576,6 +585,7 @@ class DownloadSpec {
     url: j.str('url'),
     fileName: j.str('fileName'),
     relativePath: j.str('relativePath'),
+    folderBatchId: j.str('folderBatchId'),
     headers: strings(j['headers']),
     expectedSize: j.integer('expectedSize'),
     checksumType: j['checksumType']?.toString(),

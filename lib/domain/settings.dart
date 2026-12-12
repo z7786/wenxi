@@ -57,8 +57,8 @@ class AppSettings {
     this.browserDisplays = const {},
     this.clipboardRecognition = true,
     this.quarkGuestDirectDownload = false,
+    this.quarkFastDownload = true,
     this.ucGuestDirectDownload = true,
-    this.quarkAuthenticatedDirectDownload = false,
     this.hideGuestDownloadNotice = false,
     this.hideBaiduDownloadNotice = false,
     this.baiduDownloadNoticeRead = false,
@@ -93,8 +93,8 @@ class AppSettings {
       BrowserDisplaySettings(view: browserView);
   final bool clipboardRecognition;
   final bool quarkGuestDirectDownload;
+  final bool quarkFastDownload;
   final bool ucGuestDirectDownload;
-  final bool quarkAuthenticatedDirectDownload;
   final bool hideGuestDownloadNotice;
   final bool hideBaiduDownloadNotice;
   final bool baiduDownloadNoticeRead;
@@ -102,6 +102,8 @@ class AppSettings {
   static const profiles = {
     'github': ('GitHub', 8),
     'webdav': ('WebDAV', 8),
+    'ftp': ('FTP', 2),
+    'smb': ('SMB', 2),
     'pikpak': ('PikPak网盘', 8),
     'feijipan': ('小飞机网盘', 8),
     'ctfile': ('城通网盘', 8),
@@ -127,6 +129,8 @@ class AppSettings {
       ? profile
       : switch (platform) {
           CloudPlatform.webdav => 'webdav',
+          CloudPlatform.ftp => 'ftp',
+          CloudPlatform.smb => 'smb',
           CloudPlatform.github => 'github',
           CloudPlatform.pikpak => 'pikpak',
           CloudPlatform.feijipan => 'feijipan',
@@ -193,9 +197,9 @@ class AppSettings {
     },
     'clipboardRecognition': clipboardRecognition,
     'quarkGuestDirectDownload': quarkGuestDirectDownload,
+    'quarkFastDownload': quarkFastDownload,
     'ucGuestDirectDownload': ucGuestDirectDownload,
     'ucGuestDownloadPolicy': 1,
-    'quarkAuthenticatedDirectDownload': quarkAuthenticatedDirectDownload,
     'hideGuestDownloadNotice': hideGuestDownloadNotice,
     'hideBaiduDownloadNotice': hideBaiduDownloadNotice,
     'baiduDownloadNoticeRead': baiduDownloadNoticeRead,
@@ -255,15 +259,12 @@ class AppSettings {
     },
     clipboardRecognition: j.boolean('clipboardRecognition', true),
     quarkGuestDirectDownload: j.boolean('quarkGuestDirectDownload', false),
+    quarkFastDownload: j.boolean('quarkFastDownload', true),
     // Enable the new default once for legacy settings; subsequent explicit
     // choices keep their value, including disabling it after this upgrade.
     ucGuestDirectDownload: j.integer('ucGuestDownloadPolicy') >= 1
         ? j.boolean('ucGuestDirectDownload', true)
         : true,
-    quarkAuthenticatedDirectDownload: j.boolean(
-      'quarkAuthenticatedDirectDownload',
-      false,
-    ),
     hideGuestDownloadNotice: j.boolean('hideGuestDownloadNotice', false),
     hideBaiduDownloadNotice: j.boolean('hideBaiduDownloadNotice', false),
     baiduDownloadNoticeRead: j.boolean('baiduDownloadNoticeRead', false),

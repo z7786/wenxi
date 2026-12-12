@@ -28,9 +28,10 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
     var activity: Activity? = null
     private val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "com.asterlink.app/native")
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newFixedThreadPool(3)
+    private val heavyIo = Executors.newFixedThreadPool(3)
+    private val fastIo = Executors.newFixedThreadPool(2)
     private val lanFiles = LanFiles(context)
-    private val uploadFiles = LanFiles(context)
+    private val uploadFiles = LanFiles(context, pickRequestCode = 839)
     private val lanQrScanner = LanQrScanner { activity }
     private val nativeWorker = Executors.newSingleThreadExecutor()
     private val externalWorker = Executors.newSingleThreadExecutor()
@@ -71,6 +72,12 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
     private var pendingTransferTab: String? = null
     init { channel.setMethodCallHandler(::handle) }
     fun emit(method: String, value: Any? = null) { main.post { channel.invokeMethod(method, value) } }
+    fun cancelPendingPicker() {
+        val pending = picker ?: return
+        picker = null
+        documentBytes = null
+        pending.success(null)
+    }
     fun receiveIntent(intent: Intent?, id: String) {
         if (intent?.action == "com.asterlink.app.OPEN_TRANSFERS") {
             pendingTransferTab = intent.getStringExtra("transferTab") ?: "downloads"
@@ -101,7 +108,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
             return
         }
         if (call.method == "readStateKey" || call.method == "writeStateKey") {
-            io.execute {
+            fastIo.execute {
                 val bytes = call.argument<ByteArray>("value")
                 try {
                     val namespace = call.argument<String>("namespace").orEmpty()
@@ -126,7 +133,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
         }
         if (call.method == "flushStateKeyStorage") {
             val namespace = call.argument<String>("namespace")
-            io.execute {
+            fastIo.execute {
                 try {
                     val saved = StateKeyPersistence.flush(context, namespace)
                     main.post { result.success(saved) }
@@ -217,7 +224,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
         if (call.method == "savePlayerScreenshot") {
             val bytes = call.argument<ByteArray>("bytes")
             val name = call.argument<String>("name").orEmpty()
-            io.execute {
+            fastIo.execute {
                 try {
                     require(bytes != null)
                     val saved = PlayerScreenshotSaver(context).save(name, bytes)
@@ -246,6 +253,10 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
         }
         if (call.method == "lanPickFiles") {
             lanFiles.pick(activity, result)
+            return
+        }
+        if (call.method == "uploadPickFiles") {
+            uploadFiles.pick(activity, result)
             return
         }
         if (call.method == "lanScanQr" || call.method == "scanQr") {
@@ -296,7 +307,12 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
         val verificationKey = if (call.method == "verifyDownloadTarget")
             "${call.argument<String>("id")}:${call.argument<Number>("token")?.toLong()}" else null
         val verification = verificationKey?.let { AtomicBoolean(false).also { flag -> verifications[it] = flag } }
-        val executor = if (call.method == "gopeed") nativeWorker else io
+        val executor = when (call.method) {
+            "gopeed" -> nativeWorker
+            "saveFile", "verifyDownloadTarget", "lanRead", "uploadRead",
+            "uploadScan", "lanScan", "prepareAppUpdate", "legacySnapshot" -> heavyIo
+            else -> fastIo
+        }
         executor.execute {
             try {
                 val value: Any? = when (call.method) {
@@ -310,7 +326,8 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
                     }
                     "uploadScan" -> uploadFiles.scanUploadDirectory(call.argument<String>("path").orEmpty())
                     "uploadCheckDirectory" -> { uploadFiles.checkDirectory(call.argument<String>("path").orEmpty()); null }
-                    "uploadStat" -> uploadFiles.stat(call.argument<String>("path").orEmpty())
+                    "uploadStat" -> uploadFiles.stat(call.argument<String>("path").orEmpty(),
+                        includeMime = call.argument<Boolean>("includeMime") == true)
                     "uploadOpenRead" -> uploadFiles.open(call.argument<String>("path").orEmpty(), call.argument<Number>("offset")?.toLong() ?: 0)
                     "uploadRead" -> uploadFiles.read(call.argument<String>("id").orEmpty(), call.argument<Number>("length")?.toInt() ?: 0)
                     "uploadCloseRead" -> { uploadFiles.close(call.argument<String>("id").orEmpty()); null }
@@ -390,7 +407,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
                 main.post { result.error("native", "下载组件加载失败，请安装适配当前设备的完整安装包", null) }
             } catch (error: SecurityException) {
                 diagnostics.record("bridge.${call.method}", error)
-                val message = if (call.method.startsWith("upload")) "上传目录权限已失效，请重新选择文件夹后重试"
+                val message = if (call.method.startsWith("upload")) "上传来源的访问权限已失效，请重新选择后重试"
                     else "目录权限已失效，请重新选择下载目录后重试"
                 main.post { result.error("permission", message, null) }
             } catch (error: Throwable) {
@@ -418,6 +435,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
     fun activityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (lanQrScanner.activityResult(requestCode, resultCode, data)) return true
         if (lanFiles.activityResult(requestCode, resultCode, data)) return true
+        if (uploadFiles.activityResult(requestCode, resultCode, data)) return true
         if (fileOpening.activityResult(requestCode)) return true
         if (requestCode == 833) {
             val result = picker ?: return true
@@ -425,7 +443,7 @@ class NativeBridge(private val context: Context, engine: FlutterEngine) {
             picker = null; documentBytes = null
             val uri = data?.data
             if (resultCode != Activity.RESULT_OK || uri == null || bytes == null) { result.success(null); return true }
-            io.execute {
+            heavyIo.execute {
                 try {
                     context.contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes); it.flush() } ?: error("Cannot write")
                     main.post { result.success(uri.toString()) }

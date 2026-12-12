@@ -5,11 +5,10 @@ import '../core/json.dart';
 import '../domain/resource_search.dart';
 import 'http.dart';
 import 'state_store.dart';
-import '../core/crypto_box.dart';
+import 'installation_identity.dart';
 import 'search_security.dart';
 import 'client_search_engine.dart';
 import '../domain/backend_endpoints.dart';
-import '../diagnostics/app_log.dart';
 import 'client_search_host.dart';
 
 abstract interface class ResourceDiscoveryApi {
@@ -80,30 +79,11 @@ class HttpResourceSearchApi
     await clientSearch?.prepare(token);
   }
 
-  String? _clientId;
+  late final _installation = store == null
+      ? InstallationIdentity(null)
+      : InstallationIdentity.forStore(store!);
 
-  Future<String> _identity() async {
-    if (_clientId != null) return _clientId!;
-    final saved = store?.data.str('resourceClientId') ?? '';
-    _clientId = RegExp(r'^[a-f0-9]{32}$').hasMatch(saved)
-        ? saved
-        : CryptoBox.random(
-            16,
-          ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    if (store != null && saved != _clientId) {
-      final identity = _clientId!;
-      unawaited(
-        store!
-            .change<void>((data) {
-              data['resourceClientId'] = identity;
-            })
-            .catchError((Object error, StackTrace stack) {
-              DiagnosticLog.error('search.identity_save_failed', error, stack);
-            }),
-      );
-    }
-    return _clientId!;
-  }
+  Future<String> _identity() async => _installation.forSearch();
 
   @override
   Future<List<ResourceSearchHit>> recommendations({

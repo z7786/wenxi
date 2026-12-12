@@ -1,7 +1,7 @@
 name: asterlink
 description: 文析助手，支持网盘解析、下载和 BT 在线播放。
 publish_to: none
-version: 2.4.5+245
+version: 2.6.0+260
 
 environment:
   sdk: '>=3.11.0 <4.0.0'
@@ -26,6 +26,10 @@ dependencies:
   crypto: 3.0.7
   archive: 4.2.0
   pointycastle: 4.0.0
+  smb_connect:
+    path: vendor_plugins/smb_connect
+  ftpconnect:
+    path: vendor_plugins/ftpconnect
   asterlink_js:
     path: vendor_plugins/asterlink_js
   path: 1.9.1

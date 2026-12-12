@@ -311,8 +311,7 @@ void main() {
     final imageContext = tester.element(find.byType(Scaffold).first);
     await tester.runAsync(() async {
       for (final platform in CloudPlatform.values) {
-        // WebDAV uses a themed Icon instead of an image asset.
-        if (platform == CloudPlatform.webdav) continue;
+        if (platform.isNetworkStorage) continue;
         final icon = platform.icon;
         await precacheImage(
           AssetImage('assets/icons/$icon.${icon == '123' ? 'webp' : 'png'}'),
@@ -2345,6 +2344,30 @@ void main() {
     expect(connector.opened!.shareId, 'books');
     return (api, connector);
   }
+
+  testWidgets('published catalog opens without a search transfer context', (
+    tester,
+  ) async {
+    final hit = publishedContent(empty: true);
+    final (services, api) = await render(
+      tester,
+      root: true,
+      home: true,
+      catalog: ResourceCatalog(popular: [hit]),
+    );
+    services.cloud.connectors[CloudPlatform.quark] = _SearchShareConnector();
+    await revealPublishedTile(tester, hit);
+    await tester.tap(publishedTile(hit));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('resource-content-open')));
+    await settlePreview(tester);
+    expect(find.byType(BrowserPage), findsOneWidget);
+    expect(
+      tester.widget<BrowserPage>(find.byType(BrowserPage)).poolPreview,
+      isNull,
+    );
+    expect(api.openCalls, isEmpty);
+  });
 
   testWidgets('preview failure stays on the file and can retry transfer', (
     tester,

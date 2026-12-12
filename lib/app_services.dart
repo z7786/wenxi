@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -31,6 +32,7 @@ import 'data/github_update_service.dart';
 import 'data/providers/uc.dart';
 import 'data/providers/github.dart';
 import 'data/providers/webdav.dart';
+import 'data/providers/network_storage.dart';
 import 'data/providers/baidu.dart';
 import 'data/providers/quark.dart';
 import 'data/providers/pan123.dart';
@@ -83,7 +85,10 @@ import 'data/providers/wopan.dart';
 import 'data/providers/pan115.dart';
 import 'data/sources/service.dart';
 import 'data/resource_search.dart';
+import 'data/resource_file_actions.dart';
 import 'data/resource_search_api.dart';
+import 'data/app_activity.dart';
+import 'platform/usage_metrics.dart';
 
 class AppServices extends ChangeNotifier {
   AppServices({
@@ -113,6 +118,15 @@ class AppServices extends ChangeNotifier {
   }) : _instanceLock = instanceLock,
        _preloadResources = platformFeatures || resourceSearch != null {
     vault = Vault(store);
+    appActivity = AppActivity(
+      store,
+      platform: Platform.operatingSystem,
+      enabled: platformFeatures,
+      clock: clock,
+      allowed: Platform.isAndroid
+          ? () async => (await const UsageMetrics().status()).consent == true
+          : null,
+    );
     if (platformFeatures && WindowsPlayerComponents.isSupported) {
       WindowsPlayerComponents.shared.acceleration = () =>
           settings.githubAcceleration;
@@ -196,12 +210,11 @@ class AppServices extends ChangeNotifier {
       checkAccess: control.checkCloud,
       preparationRetries: () => settings.retries,
       githubAcceleration: () => settings.githubAcceleration,
+      quarkFastDownloadEnabled: () => settings.quarkFastDownload,
       directShareDownloadEnabled: (platform, authenticated) {
         final current = settings;
         return switch ((platform, authenticated)) {
           (CloudPlatform.quark, false) => current.quarkGuestDirectDownload,
-          (CloudPlatform.quark, true) =>
-            current.quarkAuthenticatedDirectDownload,
           (CloudPlatform.uc, false) => current.ucGuestDirectDownload,
           (CloudPlatform.uc, true) => false,
           _ => false,
@@ -370,6 +383,12 @@ class AppServices extends ChangeNotifier {
           ? lan.resolveDownload(spec)
           : RemoteSources.owns(spec)
           ? sources.refreshDownload(spec)
+          : ResourceFileActions.owns(spec)
+          ? ResourceFileActions.refreshDownload(
+              spec,
+              cloud: cloud,
+              api: this.resourceSearch.api,
+            )
           : cloud.refresh(spec),
       checkNewCloudTask: control.checkCloud,
       onGuestDownload: requestGuestDownloadNotice,
@@ -475,8 +494,11 @@ class AppServices extends ChangeNotifier {
   final accounts = <CloudPlatform, CloudAccount>{},
       accountErrors = <CloudPlatform, String>{};
   final accountLoading = <CloudPlatform>{},
-      _revisions = <CloudPlatform, (String?, int?)>{};
+      _revisions = <CloudPlatform, (String?, int?)>{},
+      _accountDisplay = <CloudPlatform, (String, String, bool)>{};
   final accountNeedsLogin = <CloudPlatform>{};
+  Object? _cloudListPreferences;
+  bool _cloudListInitialized = false;
   final sharedText = ValueNotifier<String?>(null);
   final downloadNavigation = ValueNotifier<int>(0);
   final browserReturn = ValueNotifier<BrowserReturnTarget?>(null);
@@ -489,6 +511,7 @@ class AppServices extends ChangeNotifier {
   late final ParserRuleHub parserRules;
   late final RemoteSources sources;
   late final ResourceSearch resourceSearch;
+  late final AppActivity appActivity;
 
   void refreshEntryData() {
     if (_closed) return;
@@ -570,6 +593,7 @@ class AppServices extends ChangeNotifier {
   );
   String? migrationError;
   bool _closed = false;
+  Future<void>? _closing;
   final _playbackCleanups = <Future<void>>{};
 
   /// Returning from a player should restore its caller immediately, while
@@ -677,6 +701,7 @@ class AppServices extends ChangeNotifier {
       await lock.close();
       throw const AppException('文析助手已在运行，请打开已有窗口');
     }
+    AppServices? result;
     try {
       DiagnosticLog.event('app.state_read_start');
       final store = await StateStore.open(data);
@@ -688,7 +713,7 @@ class AppServices extends ChangeNotifier {
           'tasks': (store.data['tasks'] as List? ?? []).length,
         },
       );
-      final result = AppServices(
+      result = AppServices(
         store: store,
         dataDirectory: data,
         cacheDirectory: cache,
@@ -711,7 +736,20 @@ class AppServices extends ChangeNotifier {
       return result;
     } catch (error, stack) {
       DiagnosticLog.error('app.initialize_failed', error, stack);
-      await lock.close();
+      if (result != null) {
+        try {
+          await result.close();
+        } catch (closeError, closeStack) {
+          DiagnosticLog.error(
+            'app.close_after_init_failed',
+            closeError,
+            closeStack,
+          );
+        }
+      }
+      try {
+        await lock.close();
+      } catch (_) {}
       rethrow;
     }
   }
@@ -870,6 +908,15 @@ class AppServices extends ChangeNotifier {
   }
 
   void _changed() {
+    for (final platform in [CloudPlatform.ftp, CloudPlatform.smb]) {
+      final connector = cloud.connector(platform);
+      if (connector is NetworkStorageConnector) {
+        connector.retainSessions([
+          for (final profile in vault.profiles(platform))
+            vault.credentialFor(platform, profile.id)!,
+        ]);
+      }
+    }
     final dav = cloud.connector(CloudPlatform.webdav);
     if (dav is WebDavConnector) {
       dav.retainSessions([
@@ -877,9 +924,36 @@ class AppServices extends ChangeNotifier {
           vault.credentialFor(CloudPlatform.webdav, profile.id)!,
       ]);
     }
+    var changed = false;
+    final prefs = store.data['cloudListPreferences'];
+    if (!_cloudListInitialized ||
+        !const DeepCollectionEquality().equals(_cloudListPreferences, prefs)) {
+      _cloudListInitialized = true;
+      _cloudListPreferences = prefs;
+      changed = true;
+    }
+    final rawAccounts = store.data['cloudAccounts'];
+    final allAccounts = rawAccounts is Map ? rawAccounts : null;
     for (final platform in CloudPlatform.values) {
       final credential = vault.credential(platform),
-          revision = (vault.activeAccountId(platform), credential?.updatedAt);
+          activeId = vault.activeAccountId(platform),
+          revision = (activeId, credential?.updatedAt);
+      final platformAccounts = allAccounts?[platform.key];
+      final record = activeId != null && platformAccounts is Map
+          ? platformAccounts[activeId]
+          : null;
+      final customName = credential != null && record is Map
+          ? Vault.customAccountName(asJson(record), credential)
+          : '';
+      final display = (
+        customName,
+        credential?.field('nickname') ?? '',
+        LoginCredentials.stored(platform, credential),
+      );
+      if (_accountDisplay[platform] != display) {
+        _accountDisplay[platform] = display;
+        changed = true;
+      }
       if (_revisions.containsKey(platform) &&
           _revisions[platform] == revision) {
         if ({
@@ -888,16 +962,21 @@ class AppServices extends ChangeNotifier {
               CloudPlatform.xunlei,
             }.contains(platform) &&
             credential?.field('autoLoginBlocked') == '1') {
-          accounts.remove(platform);
-          accountNeedsLogin.add(platform);
-          accountErrors[platform] = switch (platform) {
+          final message = switch (platform) {
             CloudPlatform.pan123 => Pan123Connector.autoLoginFailureMessage,
             CloudPlatform.xunlei => XunleiConnector.autoLoginFailureMessage,
             _ => TianyiConnector.autoLoginFailureMessage,
           };
+          if (accounts.remove(platform) != null) changed = true;
+          if (accountNeedsLogin.add(platform)) changed = true;
+          if (accountErrors[platform] != message) {
+            accountErrors[platform] = message;
+            changed = true;
+          }
         }
         continue;
       }
+      changed = true;
       _revisions[platform] = revision;
       accounts.remove(platform);
       accountErrors.remove(platform);
@@ -906,7 +985,7 @@ class AppServices extends ChangeNotifier {
         unawaited(refreshAccount(platform));
       }
     }
-    notifyListeners();
+    if (changed) notifyListeners();
   }
 
   Future<void> refreshAccount(CloudPlatform platform) async {
@@ -967,7 +1046,7 @@ class AppServices extends ChangeNotifier {
           accountErrors[platform] = e.message;
         } else {
           accountNeedsLogin.remove(platform);
-          accountErrors[platform] = platform == CloudPlatform.webdav
+          accountErrors[platform] = platform.isNetworkStorage
               ? '连接失败，点击重试'
               : '容量读取失败，点击重试';
         }
@@ -1207,8 +1286,12 @@ class AppServices extends ChangeNotifier {
     'pendingDownloadRemovals':
         (store.data['downloadRemovals'] as List? ?? []).length,
   };
-  Future<void> close() async {
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
     if (_closed) return;
+    _closed = true;
+    appActivity.close();
     await FloatingPlaybackManager.maybeOf(store)?.close();
     if (platformFeatures) await WindowsPlayerComponents.shared.close();
     resourceSearch.dispose();
@@ -1231,13 +1314,20 @@ class AppServices extends ChangeNotifier {
     await downloads.close();
     final dav = cloud.connector(CloudPlatform.webdav);
     if (dav is WebDavConnector) await dav.close();
+    for (final platform in [CloudPlatform.ftp, CloudPlatform.smb]) {
+      final connector = cloud.connector(platform);
+      if (connector is NetworkStorageConnector) await connector.close();
+    }
     cleanups.progress.close();
-    _closed = true;
     clipboard.dispose();
     externalOpens.dispose();
     if (platformFeatures && (isDesktopPlatform || Platform.isIOS)) {
       windowsExternalOpenChannel.setMethodCallHandler(null);
     }
+    if (platformFeatures && Platform.isAndroid) {
+      nativeChannel.setMethodCallHandler(null);
+    }
+    sharedText.dispose();
     downloadNavigation.dispose();
     browserReturn.dispose();
     browserReturnNavigation.dispose();

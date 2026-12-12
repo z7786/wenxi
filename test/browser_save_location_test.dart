@@ -17,12 +17,26 @@ class _SaveConnector extends BrowserTestConnector {
   bool saveFails = false;
   bool paginated = false;
 
-  BrowseSession shareSession() => const BrowseSession(
+  BrowseSession shareSession() => BrowseSession(
     platform: CloudPlatform.tianyi,
     mode: BrowseMode.share,
     title: '分享文件',
     rootId: 'share-root',
+    sourceLink: ParsedLink(
+      source: 'https://cloud.189.cn/t/fixture',
+      url: 'https://cloud.189.cn/t/fixture',
+      kind: LinkKind.cloudShare,
+      platform: CloudPlatform.tianyi,
+      shareId: 'fixture',
+      passcode: '',
+    ),
   );
+
+  @override
+  Future<BrowseSession> openShare(
+    ParsedLink link,
+    Credential? credential,
+  ) async => shareSession();
 
   @override
   Future<List<CloudFile>> list(
@@ -254,6 +268,53 @@ void main() {
       expect(_picker(tester).initialTrail, isNull);
       expect(find.text('选择“全部文件”'), findsOneWidget);
       expect(fixture.services.saveLocations.read(first), _archiveTrail);
+    },
+  );
+
+  browserTest(
+    'Save follows the picker account and the next picker keeps that account',
+    (tester) async {
+      final first = await personal();
+      final second = await addFixtureAccount(
+        fixture.services.vault,
+        CloudPlatform.tianyi,
+        '第二账号',
+        2,
+      );
+      await fixture.render(
+        tester,
+        session: connector.shareSession().withAccount(first.accountId),
+      );
+      await _menu(tester, '分享资料.txt', '转存到我的网盘');
+      await tester.tap(find.byKey(const Key('browser-account-menu')).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('第二账号'));
+      await tester.pumpAndSettle();
+      expect(
+        fixture.services.vault.activeAccountId(CloudPlatform.tianyi),
+        second,
+      );
+      await tester.tap(find.text('工作资料'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('选择“工作资料”'));
+      await tester.pumpAndSettle();
+      expect(connector.saved, [('第二账号', 'work')]);
+      expect(fixture.services.saveLocations.read(first), isNull);
+      final secondSession = await fixture.services.cloud.personal(
+        CloudPlatform.tianyi,
+        accountId: second,
+      );
+      expect(
+        fixture.services.saveLocations.read(secondSession)!.last.$1,
+        'work',
+      );
+
+      await _menu(tester, '分享资料.txt', '转存到我的网盘');
+      expect(_picker(tester).session.accountId, second);
+      expect(find.text('选择“工作资料”'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(connector.saved, hasLength(1));
     },
   );
 

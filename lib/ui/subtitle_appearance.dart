@@ -9,12 +9,14 @@ class SubtitleCaption extends StatelessWidget {
     required this.text,
     required this.size,
     this.backgroundColor,
+    this.textColor = 0xffffff,
     this.textKey,
   });
 
   final String text;
   final double size;
   final int? backgroundColor;
+  final int textColor;
   final Key? textKey;
 
   @override
@@ -49,7 +51,10 @@ class SubtitleCaption extends StatelessWidget {
                 ),
               ),
             ),
-            caption(style.copyWith(color: Colors.white), key: textKey),
+            caption(
+              style.copyWith(color: Color(0xff000000 | textColor)),
+              key: textKey,
+            ),
           ],
         ),
       ),
@@ -73,6 +78,29 @@ class SubtitleAppearanceSettings extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        ListTile(
+          key: const Key('subtitle-text-color'),
+          contentPadding: EdgeInsets.zero,
+          leading: _ColorSwatch(preferences.subtitleColor),
+          title: const Text('字幕颜色'),
+          subtitle: Text(_hex(preferences.subtitleColor)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            final color = await showDialog<int>(
+              context: context,
+              builder: (_) => _SubtitleColorDialog(
+                color: preferences.subtitleColor,
+                opacity: 1,
+                foreground: true,
+                backgroundColor: preferences.subtitleBackgroundArgb,
+              ),
+            );
+            if (color != null && context.mounted) {
+              onChanged(preferences.copyWith(subtitleColor: color), true);
+            }
+          },
+        ),
+        const SizedBox(height: 8),
         const Text('字幕底色'),
         const SizedBox(height: 8),
         Wrap(
@@ -139,7 +167,10 @@ class SubtitleAppearanceSettings extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 12),
-        _SubtitlePreview(backgroundColor: preferences.subtitleBackgroundArgb),
+        _SubtitlePreview(
+          backgroundColor: preferences.subtitleBackgroundArgb,
+          textColor: preferences.subtitleColor,
+        ),
         const SizedBox(height: 8),
         const Text(
           '自带样式或图片字幕保留原有效果',
@@ -170,7 +201,8 @@ class _ColorSwatch extends StatelessWidget {
 }
 
 class _SubtitlePreview extends StatelessWidget {
-  const _SubtitlePreview({this.backgroundColor});
+  const _SubtitlePreview({this.backgroundColor, this.textColor = 0xffffff});
+  final int textColor;
   final int? backgroundColor;
 
   @override
@@ -185,6 +217,7 @@ class _SubtitlePreview extends StatelessWidget {
     ),
     child: SubtitleCaption(
       text: '字幕效果预览',
+      textColor: textColor,
       size: 20,
       backgroundColor: backgroundColor,
     ),
@@ -192,7 +225,14 @@ class _SubtitlePreview extends StatelessWidget {
 }
 
 class _SubtitleColorDialog extends StatefulWidget {
-  const _SubtitleColorDialog({required this.color, required this.opacity});
+  const _SubtitleColorDialog({
+    required this.color,
+    required this.opacity,
+    this.foreground = false,
+    this.backgroundColor,
+  });
+  final bool foreground;
+  final int? backgroundColor;
   final int color;
   final double opacity;
 
@@ -219,7 +259,7 @@ class _SubtitleColorDialogState extends State<_SubtitleColorDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('自定义字幕底色'),
+    title: Text(widget.foreground ? '字幕颜色' : '自定义字幕底色'),
     content: SizedBox(
       width: 320,
       child: SingleChildScrollView(
@@ -228,20 +268,33 @@ class _SubtitleColorDialogState extends State<_SubtitleColorDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _SubtitlePreview(
-              backgroundColor: ((widget.opacity * 255).round() << 24) | _color,
+              textColor: widget.foreground ? _color : 0xffffff,
+              backgroundColor: widget.foreground
+                  ? widget.backgroundColor
+                  : ((widget.opacity * 255).round() << 24) | _color,
             ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 4,
               children: [
-                for (final color in [
-                  0x000000,
-                  0x202020,
-                  0x243b53,
-                  0x3b2f50,
-                  0x214538,
-                  0xffffff,
-                ])
+                for (final color
+                    in widget.foreground
+                        ? [
+                            0xffffff,
+                            0xffeb3b,
+                            0x80ff80,
+                            0x80d8ff,
+                            0xffa0c8,
+                            0x000000,
+                          ]
+                        : [
+                            0x000000,
+                            0x202020,
+                            0x243b53,
+                            0x3b2f50,
+                            0x214538,
+                            0xffffff,
+                          ])
                   IconButton(
                     tooltip: _hex(color),
                     onPressed: () => _select(color),
@@ -274,7 +327,11 @@ class _SubtitleColorDialogState extends State<_SubtitleColorDialog> {
                 ],
               ),
             TextField(
-              key: const Key('subtitle-background-hex'),
+              key: Key(
+                widget.foreground
+                    ? 'subtitle-text-hex'
+                    : 'subtitle-background-hex',
+              ),
               controller: _hexInput,
               autocorrect: false,
               enableSuggestions: false,

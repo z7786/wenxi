@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:asterlink/ui/navigation_icon.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:asterlink/data/backgrounds.dart';
 import 'package:asterlink/domain/appearance.dart';
@@ -82,7 +82,7 @@ Future<(int, int)> selectedNavigationPixels(
   final accent = Theme.of(tester.element(tab)).colorScheme.primary;
   final regions =
       [
-        find.descendant(of: tab, matching: find.byType(SvgPicture)),
+        find.descendant(of: tab, matching: find.byType(NavigationIcon)),
         find.descendant(of: tab, matching: find.byType(Text)),
       ].map((finder) {
         final rect = tester.getRect(finder);

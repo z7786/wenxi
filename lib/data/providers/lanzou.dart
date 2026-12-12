@@ -767,6 +767,7 @@ class LanzouConnector extends CloudConnector {
       (uri.origin == referer.origin ||
               {
                 'https://apifile.woozooo.com',
+                'https://apifile2.woozooo.com',
                 'https://apifile.lanzouw.com',
               }.contains(uri.origin)) &&
           {

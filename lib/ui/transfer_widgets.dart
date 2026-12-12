@@ -14,12 +14,13 @@ class TransferTaskRow extends StatelessWidget {
     required this.trailing,
     required this.platformMark,
     this.badge,
+    this.onLongPress,
   });
 
   final Key rowKey;
   final String name;
   final bool directory;
-  final VoidCallback? onTap;
+  final VoidCallback? onTap, onLongPress;
   final Widget subtitle, progress, trailing, platformMark;
   final Widget? badge;
 
@@ -29,6 +30,7 @@ class TransferTaskRow extends StatelessWidget {
     child: InkWell(
       key: rowKey,
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Container(
         constraints: const BoxConstraints(minHeight: 66),
         padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),

@@ -18,6 +18,7 @@ const playbackFolderFields = {
   'skipOutroSeconds',
   'subtitles',
   'subtitleSize',
+  'subtitleColor',
   'subtitleBottom',
   'subtitleBackground',
   'subtitleBackgroundColor',
@@ -127,6 +128,7 @@ class PlaybackPreferences {
     this.resume = true,
     this.subtitles = true,
     this.subtitleSize = 22,
+    this.subtitleColor = 0xffffff,
     this.subtitleBottom = .04,
     this.subtitleBackground = SubtitleBackground.none,
     this.subtitleBackgroundColor = 0x202020,
@@ -158,7 +160,7 @@ class PlaybackPreferences {
   });
   final double rate, boostRate, volume, subtitleSize, subtitleBottom;
   final SubtitleBackground subtitleBackground;
-  final int subtitleBackgroundColor;
+  final int subtitleBackgroundColor, subtitleColor;
   final double subtitleBackgroundOpacity;
   int? get subtitleBackgroundArgb =>
       subtitleBackground == SubtitleBackground.none
@@ -269,6 +271,7 @@ class PlaybackPreferences {
       (mode) => mode.name == value.str('subtitleBackground'),
       orElse: () => SubtitleBackground.none,
     ),
+    subtitleColor: value.integer('subtitleColor', 0xffffff).clamp(0, 0xffffff),
     subtitleBackgroundColor: value
         .integer('subtitleBackgroundColor', 0x202020)
         .clamp(0, 0xffffff),
@@ -327,6 +330,7 @@ class PlaybackPreferences {
     'resume': resume,
     'subtitles': subtitles,
     'subtitleSize': subtitleSize,
+    'subtitleColor': subtitleColor,
     'subtitleBottom': subtitleBottom,
     'subtitleBackground': subtitleBackground.name,
     'subtitleBackgroundColor': subtitleBackgroundColor,
@@ -361,6 +365,7 @@ class PlaybackPreferences {
     double? boostRate,
     double? volume,
     double? subtitleSize,
+    int? subtitleColor,
     double? subtitleBottom,
     SubtitleBackground? subtitleBackground,
     int? subtitleBackgroundColor,
@@ -401,6 +406,7 @@ class PlaybackPreferences {
     'subtitleSize': subtitleSize ?? this.subtitleSize,
     'subtitleBottom': subtitleBottom ?? this.subtitleBottom,
     'subtitleBackground': (subtitleBackground ?? this.subtitleBackground).name,
+    'subtitleColor': subtitleColor ?? this.subtitleColor,
     'subtitleBackgroundColor':
         subtitleBackgroundColor ?? this.subtitleBackgroundColor,
     'subtitleBackgroundOpacity':

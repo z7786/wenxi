@@ -10,9 +10,11 @@ import '../data/classified_backup.dart';
 import '../data/http.dart';
 import '../data/state_store.dart';
 import '../data/providers/webdav.dart';
+import '../data/providers/network_storage.dart';
 import '../domain/models.dart';
 import '../platform/document_actions.dart';
 import 'app_switch.dart';
+import 'backup_account_picker.dart';
 import 'browser_page.dart';
 import 'cloud_accounts_page.dart';
 import 'common.dart';
@@ -175,7 +177,7 @@ class _BackupPageState extends State<BackupPage> {
     }
     if (account == null || !mounted) return;
     final selectedAccount = account;
-    if (!await _ensureWebDavLogin(
+    if (!await _ensureStorageLogin(
           selectedAccount.platform,
           selectedAccount.id,
         ) ||
@@ -241,15 +243,18 @@ class _BackupPageState extends State<BackupPage> {
   Json _targetDescription() =>
       cloudLocation ?? (throw const AppException('请先选择网盘账号和备份目录'));
 
-  Future<bool> _ensureWebDavLogin(CloudPlatform platform, String? id) async {
-    if (platform != CloudPlatform.webdav) return true;
-    final connector = services.cloud.connector(platform) as WebDavConnector;
+  Future<bool> _ensureStorageLogin(CloudPlatform platform, String? id) async {
+    if (!platform.isNetworkStorage) return true;
+    final connector = services.cloud.connector(platform);
+    bool hasPassword(Credential credential) => connector is WebDavConnector
+        ? connector.hasPassword(credential)
+        : (connector as NetworkStorageConnector).hasPassword(credential);
     final credential = services.vault.credentialFor(platform, id);
-    require(credential != null, 'WebDAV 账号已移除，请重新选择备份目录');
-    if (connector.hasPassword(credential!)) return true;
+    require(credential != null, '${platform.shortName} 账号已移除，请重新选择备份目录');
+    if (hasPassword(credential!)) return true;
     await openLogin(context, services, platform, accountId: id);
     final current = services.vault.credentialFor(platform, id);
-    return mounted && current != null && connector.hasPassword(current);
+    return mounted && current != null && hasPassword(current);
   }
 
   Future<BackupTarget?> _connectTarget(Json descriptor) async {
@@ -259,7 +264,7 @@ class _BackupPageState extends State<BackupPage> {
       if (secret == null || !mounted) return null;
     } else {
       final session = BrowseSession.fromJson(descriptor.obj('session'));
-      if (!await _ensureWebDavLogin(session.platform, session.accountId) ||
+      if (!await _ensureStorageLogin(session.platform, session.accountId) ||
           !mounted) {
         return null;
       }
@@ -282,6 +287,11 @@ class _BackupPageState extends State<BackupPage> {
     }
     final previous = BrowseSession.fromJson(descriptor.obj('session'));
     final session = await services.cloud.reopenSpace(previous);
+    require(
+      previous.meta('networkRoot').isEmpty ||
+          previous.meta('networkRoot') == session.meta('networkRoot'),
+      '服务器地址已变化，请重新选择备份目录',
+    );
     if (session.platform == CloudPlatform.webdav) {
       final connector =
           services.cloud.connector(session.platform) as WebDavConnector;
@@ -508,38 +518,7 @@ class _BackupPageState extends State<BackupPage> {
   }
 
   Future<void> _bind(Json item) async {
-    final ref = item.obj('account');
-    final candidates = profiles
-        .where((p) => p.platform.key == ref.str('platform'))
-        .toList();
-    final id = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('关联到本机账号'),
-        children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-            child: Text('请选择原来保存这些文件的同一个网盘账号。'),
-          ),
-          if (candidates.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('请先在网盘页面登录对应账号。'),
-            ),
-          for (final account in candidates)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, account.id),
-              child: Row(
-                children: [
-                  PlatformMark(platform: account.platform, size: 30),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(account.name)),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
+    final id = await pickBackupAccount(context, services, item);
     if (id == null || !mounted) return;
     final result = await busy(
       context,
